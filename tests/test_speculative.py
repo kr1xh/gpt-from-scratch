@@ -38,6 +38,7 @@ def test_greedy_speculative_output_is_the_targets_greedy_output(name, k, draft_i
     if draft_is_target:  # every draft token is what the target would pick
         assert stats["accepted"] == stats["proposed"]
         assert stats["target_calls"] == math.ceil(20 / (k + 1))
+        assert stats["draft_calls"] + stats["target_calls"] == 20  # no draft token past the request
 
 
 def test_an_unrelated_draft_still_has_some_tokens_rejected():
