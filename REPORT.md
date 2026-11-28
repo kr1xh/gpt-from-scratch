@@ -116,3 +116,43 @@ Sections 1 and 2 were run at v0.1.0. Since then `scratchgpt.train` draws its bat
 - One dataset, one size, one context length and 1500 steps. RoPE's advantage over a learned table may shrink in longer runs that give the table time to train.
 - Equal parameters are not equal compute: SwiGLU has three MLP matrices instead of two and RoPE adds rotations, so the variants' FLOPs per step differ slightly. A separate benchmark measured a modern block with the default MLP width (0.73M parameters, so smaller than the one here) at 927 ms per training step against GPT-2's 1020 ms. The matched-size modern block wasn't timed separately, and the run times below can't settle it.
 - The minutes recorded per run aren't comparable: the laptop ran other work, and modern seed 0 includes about five hours of sleep (its saved run shows 336 minutes).
+
+---
+
+## 4. How small can the weights get, and which matrices care?
+
+`python -m experiments.quantization` (about 25 minutes; needs the two seed-0 checkpoints from section 3)
+
+**Setup.** The GPT-2 block and the modern block from section 3 (seed 0 of each, 818k parameters) are scored on the whole validation split with their weights quantized after training, without retraining:
+- **int8:** one scale per output channel, codes in [−127, 127].
+- **int4-g32:** one scale per group of 32 inputs to an output, codes in [−7, 7], two codes per byte.
+- **int4-channel:** 4-bit with one scale per output channel, the control that shows what the groups buy.
+- **int4-g32 with int8 tables:** 4-bit everywhere except the embedding tables, which stay int8. I added this after the per-matrix results below pointed at the tables.
+- **Throughout:** scales are stored as float16, rounded up so the largest weight always fits the largest code. Norm gains and biases stay float32. Sizes count every byte of codes, scales and float32 parameters (`scratchgpt.quant`).
+- **Sensitivity:** each matrix alone is put in int4-g32, with everything else in float32.
+
+![Rise in bits per character for each scheme, and for each matrix alone in 4-bit](docs/figures/quantization.png)
+
+| | Size | GPT-2 block | Modern block |
+|---|---|---|---|
+| float32 | 3196 KB | 2.5228 | 2.2539 |
+| int8 | 828 KB (3.9× smaller) | +0.0003 | +0.0000 |
+| int4-g32 | 472 KB (6.8×) | +0.060 | +0.015 |
+| int4-channel | 432 KB (7.4×) | +0.084 | +0.021 |
+| **int4-g32, int8 tables** | **484 / 475 KB (6.6× / 6.7×)** | **+0.016** | **+0.007** |
+
+Sizes are within 1 KB between the two models, except in the last row, where GPT-2 also keeps its position table in int8.
+
+**Answer.**
+- **int8 is free.** It costs at most 0.0003 bits per character, far inside the 0.04-bit seed spread from section 3.
+- **4-bit costs something, and the token embedding is half of it.** Put alone in 4-bit, the embedding table raises the loss by 0.028 bits (GPT-2) and 0.007 (modern), 54% and 52% of the sum of all single-matrix rises. In GPT-2 the position table is next (0.009), then the first block's attention. Later blocks barely react.
+- **So keep the tables in int8.** That adds 11 KB to GPT-2 and 4 KB to the modern block (1 to 2%). It removes three quarters of GPT-2's 4-bit loss and half of the modern block's, at 6.6 to 6.7× smaller than float32.
+- **Groups of 32 are worth their scales.** One scale per channel saves 40 KB but costs 40% more loss in both models.
+- **The modern block takes 4-bit four times better than GPT-2** (+0.015 against +0.060). Its embedding is less sensitive (0.007 against 0.028) and it has no position table. Every one of its block matrices rises by under 0.0013 bits. One seed each, so I can't yet say which part of the block makes the difference.
+- **The rises nearly add up.** The single-matrix rises sum to 0.053 (GPT-2) and 0.014 (modern) against whole-model rises of 0.060 and 0.015, so the matrices hurt the model mostly independently.
+
+**Limits.**
+- One checkpoint per block and one small model. Quantization error matters differently at scale, where outlier features appear (Dettmers et al. 2022).
+- The quantized weights are dequantized back to float32 for scoring, which measures the quality cost but not speed. NumPy has no int4 matrix product, so this engine gains nothing in time from it.
+- Rounding to nearest only. Methods that correct the error against data (GPTQ, AWQ) would do better at 4-bit.
+- Some single-matrix rises are negative (down to −0.0002): rounding error happens to help there. Rises under about 0.001 bits are that size, so they shouldn't be ranked against each other.
