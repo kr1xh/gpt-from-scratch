@@ -3,8 +3,10 @@
 On random token sequences repeated twice, the second half can only be predicted by copying from
 the first. The study scores every head by its prefix-matching attention on such sequences, then
 ablates the top-scoring heads, and as a control the same number of lowest-scoring heads, and
-measures the loss on the repeated halves and on ordinary validation text. It also reads the
-next-token loss off the residual stream after each layer (the logit lens).
+measures the loss on the repeated halves and on ordinary validation text. Because random tokens
+are far from anything the model saw, it also tests copying on real text: a validation snippet's
+loss after itself against after other text, in the same positions. It also reads the next-token
+loss off the residual stream after each layer (the logit lens).
 
     python -m experiments.interp --checkpoint models/modern_block-modern-s0.npz
 
@@ -24,6 +26,15 @@ def text_batch(tok, text: str, block: int, batch: int, seed: int) -> np.ndarray:
     _, val = data.split(np.array(tok.encode(text)))
     starts = np.random.default_rng(seed).integers(0, len(val) - block, batch)
     return np.stack([val[s:s + block] for s in starts])
+
+
+def copy_pairs(val, n: int, batch: int, seed: int):
+    """Snippets of n validation tokens, each after itself and after a different snippet. The
+    second half is the same text in the same positions, so a lower loss after itself can only
+    come from copying out of the context."""
+    rng = np.random.default_rng(seed)
+    snippet, other = (np.stack([val[s:s + n] for s in rng.integers(0, len(val) - n, batch)]) for _ in range(2))
+    return np.concatenate([snippet, snippet], axis=1), np.concatenate([other, snippet], axis=1)
 
 
 def losses(model, repeated, text, n) -> dict:
@@ -130,6 +141,10 @@ def main(argv=None) -> dict:
     for name, heads in groups.items():
         with interp.ablated(model, heads):
             summary["ablation"][name] = {"heads": [list(h) for h in heads], "loss": losses(model, repeated, normal, n)}
+    _, val = data.split(np.array(tok.encode(text)))
+    itself, other = copy_pairs(val, n, args.batch, args.seed)
+    after_itself, after_other = interp.mean_loss(model, itself, start=n), interp.mean_loss(model, other, start=n)
+    summary["copying"] = {"after_itself": after_itself, "after_other": after_other, "gain": after_other - after_itself}
     for log_probs in interp.logit_lens(model, normal[:, :-1]):
         picked = np.take_along_axis(log_probs, normal[:, 1:, None], axis=-1)
         summary["logit_lens"].append(float(-picked.mean()))
@@ -143,6 +158,8 @@ def main(argv=None) -> dict:
         ab = summary["ablation"][name]["loss"]
         print(f"ablate {name:>6}: repeated {summary['loss']['repeated']:.3f} -> {ab['repeated']:.3f}, "
               f"text {summary['loss']['text']:.3f} -> {ab['text']:.3f}")
+    c = summary["copying"]
+    print(f"a text snippet after itself {c['after_itself']:.3f}, after other text {c['after_other']:.3f} nats")
     return summary
 
 
