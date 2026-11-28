@@ -59,6 +59,16 @@ def test_a_run_that_diverged_is_never_the_best_and_makes_the_spread_infinite():
     (sgd,) = study.summarize(runs)
     assert sgd["best_lr"] == 0.3 and sgd["best_bits_per_byte"] == 2.9
     assert sgd["lr_spread"] == float("inf") and sgd["diverged"] == [1.0]
+    assert not sgd["best_at_edge"]  # 0.3 has a worse lr on each side: 0.1, and 1.0 that diverged
+
+
+@pytest.mark.parametrize("best_lr, edge", [(4e-3, True), (1e-3, True), (2e-3, False)])
+def test_a_best_lr_at_the_end_of_the_grid_is_flagged(best_lr, edge):
+    # the best might lie past the grid, so the score and the spread understate the optimizer
+    runs = [{"name": "a", "optimizer": "adam", "lr": lr, "val_bits_per_byte": 2.8 if lr == best_lr else 3.0,
+             "steps_to_target": None} for lr in (2e-3, 4e-3, 1e-3)]  # not in order: the edge is by value
+    (adam,) = study.summarize(runs)
+    assert adam["best_at_edge"] is edge
 
 
 def test_finished_runs_are_not_trained_again(tmp_path, monkeypatch):

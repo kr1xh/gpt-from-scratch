@@ -1,13 +1,13 @@
 """Study: which optimizer trains the baseline GPT best, how fast, and how picky is it about lr?
 
-SGD, Nesterov momentum, Adam, AdamW and Muon each train the baseline model at three learning
-rates around their usual range, with the same warmup, cosine schedule, clipping, batches and
+SGD, Nesterov momentum, Adam, AdamW and Muon each train the baseline model at four learning
+rates from their usual range upward, with the same warmup, cosine schedule, clipping, batches and
 seed. Muon updates the hidden matrices; the embeddings and vectors in its runs use AdamW at the
 same lr (its update is scaled to match AdamW's size, so one lr serves both). Weight decay 0.1 is
 decoupled, so AdamW and Muon get it; SGD, momentum and Adam get none, because the same 0.1 added
 to their gradients would be a different and much stronger regulariser.
 
-    python -m experiments.optimizers     # about 5 hours on a 4-core CPU: run it overnight
+    python -m experiments.optimizers     # about 7 hours on a 4-core CPU: run it overnight
 
 For each optimizer: the best validation bits per character over its lrs (whole split), the steps
 its best run took to bring a running mean of the training loss under a target, and the spread
@@ -25,7 +25,10 @@ import numpy as np
 from experiments.runs import train_or_resume
 from scratchgpt.train import OPTIMIZERS
 
-GRID = "sgd:0.1,0.3,1;momentum:0.03,0.1,0.3;adam:1e-3,2e-3,4e-3;adamw:1e-3,2e-3,4e-3;muon:1e-3,2e-3,4e-3"
+# each lr doubles or triples the last; the top of each was added after the first pass found the
+# best lr at the old top for SGD, momentum and Adam
+GRID = ("sgd:0.1,0.3,1,3;momentum:0.03,0.1,0.3,1;adam:1e-3,2e-3,4e-3,8e-3;adamw:1e-3,2e-3,4e-3,8e-3;"
+        "muon:1e-3,2e-3,4e-3,8e-3")
 DECOUPLED = ("adamw", "muon")
 
 
@@ -51,7 +54,8 @@ def steps_to_target(train_loss: list, target_bits: float, window: int):
 def summarize(runs: list) -> list:
     """Per optimizer: its best run, that run's steps to the target, and the spread of its scores
     over the lrs. A run that diverged (a NaN or infinite score) is never the best, and makes the
-    spread infinite: that optimizer cannot use every lr in its grid."""
+    spread infinite: that optimizer cannot use every lr in its grid. A best lr at either end of
+    the grid is flagged, because a better one may lie past it."""
     optimizers = []
     for name in dict.fromkeys(r["optimizer"] for r in runs):
         mine = [r for r in runs if r["optimizer"] == name]
@@ -59,9 +63,11 @@ def summarize(runs: list) -> list:
         finite = [r for r in mine if math.isfinite(r["val_bits_per_byte"])] or mine
         best = min(finite, key=lambda r: r["val_bits_per_byte"])
         scores = [r["val_bits_per_byte"] for r in finite]
+        lrs = [r["lr"] for r in mine]
         optimizers.append({"optimizer": name, "best_name": best["name"], "best_lr": best["lr"],
                            "best_bits_per_byte": best["val_bits_per_byte"], "steps_to_target": best["steps_to_target"],
-                           "lr_spread": math.inf if diverged else max(scores) - min(scores), "diverged": diverged})
+                           "lr_spread": math.inf if diverged else max(scores) - min(scores), "diverged": diverged,
+                           "best_at_edge": best["lr"] in (min(lrs), max(lrs))})
     return optimizers
 
 
