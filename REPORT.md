@@ -155,4 +155,4 @@ Sizes are within 1 KB between the two models, except in the last row, where GPT-
 - One checkpoint per block and one small model. Quantization error matters differently at scale, where outlier features appear (Dettmers et al. 2022).
 - The quantized weights are dequantized back to float32 for scoring, which measures the quality cost but not speed. NumPy has no int4 matrix product, so this engine gains nothing in time from it.
 - Rounding to nearest only. Methods that correct the error against data (GPTQ, AWQ) would do better at 4-bit.
-- Rises under about 0.001 bits per matrix are within the rounding of the score itself and shouldn't be ranked.
+- Some single-matrix rises are negative (down to −0.0002): rounding error happens to help there. Rises under about 0.001 bits are that size, so they shouldn't be ranked against each other.
