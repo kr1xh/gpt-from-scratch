@@ -156,3 +156,38 @@ Sizes are within 1 KB between the two models, except in the last row, where GPT-
 - The quantized weights are dequantized back to float32 for scoring, which measures the quality cost but not speed. NumPy has no int4 matrix product, so this engine gains nothing in time from it.
 - Rounding to nearest only. Methods that correct the error against data (GPTQ, AWQ) would do better at 4-bit.
 - Some single-matrix rises are negative (down to −0.0002): rounding error happens to help there. Rises under about 0.001 bits are that size, so they shouldn't be ranked against each other.
+
+---
+
+## 5. Does the trained model have induction heads?
+
+`python -m experiments.interp --checkpoint models/modern_block-modern-s0.npz` (a few minutes)
+
+**Setup.** The modern block from section 3 (seed 0; 4 layers of 4 heads) is probed with the tools in `scratchgpt.interp`, using 32 sequences per test:
+- **Induction heads** (Olsson et al. 2022) complete [A][B] … [A] → [B]: from the current token they attend to the token after its previous occurrence. On 64 random characters repeated twice, a head's mean attention from each second-half position to that token is its prefix-matching score. A head that spread its attention evenly would score 0.0108.
+- **Ablation:** the two top-scoring heads are zeroed, and as a control the two lowest-scoring ones. Each time the loss is measured on the repeated halves and on validation text.
+- **Copying on real text:** random characters are far from anything the model saw, so a fairer test repeats a 64-character validation snippet. The snippet is scored in the same positions after itself and after a different snippet. Only copying from the context can make the first case easier.
+- **Logit lens** (nostalgebraist 2020): the next-token loss read off the residual stream after the embedding and after each block, through the final norm and the tied head.
+
+![Prefix-matching scores, the top head's attention, the ablation and the logit lens](docs/figures/interp.png)
+
+| | nats per character |
+|---|---|
+| Random characters, first half / repeated second half | 8.34 / 8.43 |
+| A text snippet after other text / after itself | 1.598 / 1.608 |
+| Validation text | 1.552 |
+| Ablating the top 2 heads (by prefix-matching): repeated half / text | +0.027 / +0.055 |
+| Ablating the 2 lowest heads: repeated half / text | +0.189 / +0.118 |
+| Logit lens: embedding, then after blocks 0 to 3 | 11.94, 2.96, 2.25, 1.88, 1.55 |
+
+**Answer.**
+- **No: this model has no induction heads, and it doesn't copy from its context at all.** The highest prefix-matching score is 0.0064 (layer 0, head 1), below the 0.0108 of evenly spread attention. The top head mostly attends to the last few positions.
+- **Repetition doesn't help.** The repeated half of a random sequence is predicted no better than the first half (8.43 against 8.34 nats; a uniform guess would be 4.17). The same snippet of real text is predicted slightly worse after itself than after other text (1.608 against 1.598). The test I expected to show copying shows none.
+- **So the ablation has nothing to find.** Removing the two "top" heads costs less than removing the two lowest-scoring ones (layer 3, heads 0 and 1). The prefix-matching ranking is noise here, and what those heads do for ordinary text matters more.
+- **The logit lens shows where the prediction is built.** Straight from the embedding, the tied head predicts the current character again, which is worse than a uniform guess (11.9 nats). Block 0 removes most of that (down to 2.96). Each later block takes off another 0.3 to 0.7 nats.
+- **Why no induction heads:** in Olsson et al. they form in a sudden phase change early in training. This run saw 3.1 million characters in 1500 steps. That may be too short, or copying 64 characters back may be worth too little in Shakespeare for a model this small to learn it. Training longer and tracking the copy gain would tell the two apart.
+
+**Limits.**
+- One checkpoint, 32 sequences per test, one sequence length (64 + 64).
+- Ablation zeroes a head's output. It doesn't replace it with its mean output, which would disturb the model less.
+- The prefix-matching score needs the repeat to start at a fixed offset. Copying from other distances isn't measured.

@@ -49,6 +49,7 @@ The speaker names, line breaks and most of the words are already in place. The l
 - At equal compute, byte-level BPE with 512 ids reaches 2.37 validation bits per character, against 2.55 for characters. 1024 ids gave no further gain.
 - At the same size and steps, the Llama-style block (RMSNorm, SwiGLU, RoPE, grouped-query attention) reaches 2.28 bits per character against 2.55 for the GPT-2 block, over 3 seeds each. RoPE alone gives three quarters of that and SwiGLU most of the rest. RMSNorm and GQA leave the score unchanged.
 - Quantized after training, int8 weights (3.9× smaller) cost nothing measurable. 4-bit in groups of 32, with the embedding tables kept in int8, is 6.6 to 6.7× smaller and costs 0.007 bits per character on the modern block and 0.016 on GPT-2.
+- The trained modern model has no induction heads. Seeing the same 64 characters just before doesn't help it predict them, so it isn't copying from its context at all.
 
 ## Roadmap
 
