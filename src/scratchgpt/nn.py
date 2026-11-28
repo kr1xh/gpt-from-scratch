@@ -148,6 +148,8 @@ class GPTConfig:
         kv = self.n_head if self.n_kv_head is None else self.n_kv_head
         if kv < 1 or self.n_head % kv:
             raise ValueError(f"n_kv_head={self.n_kv_head} must divide n_head={self.n_head}")
+        if self.mlp_hidden is not None and self.mlp_hidden < 1:  # 0 would quietly mean the default
+            raise ValueError(f"mlp_hidden={self.mlp_hidden} must be at least 1")
 
 
 class KVCache:
