@@ -29,6 +29,20 @@ def test_feeding_tokens_through_the_cache_gives_the_logits_of_one_full_pass(name
 
 
 @pytest.mark.parametrize("name", CONFIGS)
+def test_a_truncated_cache_continues_as_if_the_cut_tokens_were_never_fed(name):
+    m = model(name)
+    idx = np.random.default_rng(2).integers(0, 17, (1, 9))
+    cache = KVCache()
+    m(idx[:, :7], cache=cache)  # feed 7, then take back the last 3 (rejected draft tokens)
+    cache.truncate(4)
+    assert cache.length == 4 and all(k.shape[2] == v.shape[2] == 4 for k, v in cache.layers)
+    after = m(idx[:, 4:9], cache=cache)[0].data
+    np.testing.assert_allclose(after, m(idx)[0].data[:, 4:9], rtol=1e-4, atol=1e-5)
+    with pytest.raises(ValueError):
+        cache.truncate(10)  # can't keep more than it holds
+
+
+@pytest.mark.parametrize("name", CONFIGS)
 def test_the_cache_holds_one_key_and_value_per_kv_head(name):
     cfg = CONFIGS[name]
     cache = KVCache()
