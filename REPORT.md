@@ -4,6 +4,8 @@ Each section asks one question, describes the setup and gives the measured answe
 
 Hardware for every run: a 4-core, 8-thread laptop CPU with 13.9 GB of RAM and no GPU.
 
+Sections 1 and 2 were run at v0.1.0. Since then `scratchgpt.train` draws its batches from a random stream of their own, so the batch order no longer depends on the model, and rerunning section 2 gives slightly different numbers: the GPT-2 seed-0 run in section 3 is the same model and recipe as section 2's character run, and scores 2.523 against 2.554.
+
 ---
 
 ## 1. Does training on this engine follow PyTorch, and how much slower is it?
@@ -74,7 +76,43 @@ Hardware for every run: a 4-core, 8-thread laptop CPU with 13.9 GB of RAM and no
 - **Characters and raw bytes tie.** The byte model is 0.02 bits worse on the same sequences. It has 191 ids that never appear in the text, and the gap is again within what one seed can resolve.
 
 **Limits.**
-- One seed per tokenizer, one dataset and one model size. Differences under about 0.03 bits shouldn't be read as real.
+- One seed per tokenizer, one dataset and one model size. Section 3 measured the seed-to-seed spread of this exact setup at about 0.04 bits, so the 512 vs 1024 and char vs byte differences are noise.
 - Equal compute isn't equal data. The BPE runs see up to 2.4 times as many characters and repeat the training text up to 7 times, and they overfit more (gap row). A longer or larger run could change the order.
 - The left panel is an estimate: the loss on 20 sampled validation batches at each eval, converted with each tokenizer's average characters per token. The right panel and the table's first row are exact scores on the whole split.
 - Each window of the evaluation starts with no context, so early predictions in a window are harder. Longer tokens make this cost slightly smaller for BPE.
+
+---
+
+## 3. At equal size and steps, does a modern block beat the GPT-2 block, and which part helps?
+
+`python -m experiments.modern_block` (about 4 hours of compute; finished runs are reused when rerun)
+
+**Setup.** Ten runs of `scratchgpt.train` on characters, all with the baseline recipe from section 2 (4 layers, 4 heads, width 128, a 128-character context, 1500 steps of 16 × 128 characters):
+- **Variants:** the GPT-2 block; each modern part swapped in alone (RMSNorm for LayerNorm, a SwiGLU MLP for the GELU MLP, rotary position embeddings for the learned position table, grouped-query attention with 4 query heads sharing 2 key/value heads); and all four together, the Llama-style "modern" block.
+- **Equal size:** every variant gets the MLP width that brings it to the GPT-2 model's 818,048 parameters (all within 0.03%). Parts that save parameters hand them back to the MLP: RoPE has no position table (MLP width 528 instead of 512), GQA halves the key/value projections (576), and SwiGLU's three matrices need a narrower hidden layer (341; 395 in the full modern block).
+- **Noise:** GPT-2 and the modern block each run with seeds 0, 1 and 2. The other variants run once.
+- **Score:** bits per character on the whole validation split, as in section 2.
+
+![Validation bits per character during training for GPT-2 and the modern block, and the final score of every variant](docs/figures/modern_block.png)
+
+| | Bits per character | vs GPT-2 mean | MLP width |
+|---|---|---|---|
+| GPT-2 (3 seeds) | 2.545 (2.523 to 2.561) | | 512 |
+| + RMSNorm | 2.547 | +0.002 | 513 |
+| + SwiGLU | 2.439 | −0.106 | 341 |
+| + RoPE | 2.343 | −0.202 | 528 |
+| + GQA (4 → 2 kv heads) | 2.548 | +0.003 | 576 |
+| **Modern, all four (3 seeds)** | **2.277 (2.254 to 2.292)** | **−0.268** | 395 |
+
+**Answer.**
+- **The modern block wins clearly: 2.277 against 2.545 bits per character, 10.5% lower.** The worst modern seed is 0.23 bits better than the best GPT-2 seed, six times the spread within either group (0.038 bits for both). For seed 0, its curve sits below GPT-2's at every eval from step 250 on.
+- **RoPE does most of it.** Alone it is worth 0.20 bits, three quarters of the full gain. With characters, where a word's spelling depends on the letters just before it, encoding relative rather than absolute position plausibly matters a lot, and the learned table it replaces has only 1500 steps to learn 128 positions.
+- **SwiGLU is the second real gain, 0.11 bits**, even though its hidden layer is a third narrower to keep the size equal.
+- **RMSNorm and GQA change nothing measurable here,** both inside the GPT-2 seed range. That is what they are for: RMSNorm is cheaper than LayerNorm and GQA shrinks the KV cache (by half here), both without costing quality. At this size neither saves noticeable time.
+- **The parts add up to slightly less than their sum.** The four single-part changes total −0.30 bits; together they give −0.27. With one seed per single part, that difference is within noise.
+
+**Limits.**
+- One seed for each single-part variant. Their differences from GPT-2 under about 0.04 bits (RMSNorm, GQA) are not distinguishable from zero.
+- One dataset, one size, one context length and 1500 steps. RoPE's advantage over a learned table may shrink in longer runs that give the table time to train.
+- Equal parameters are not equal compute: SwiGLU has three MLP matrices instead of two and RoPE adds rotations, so the variants' FLOPs per step differ slightly. A separate benchmark measured the modern block's training step at 927 ms against GPT-2's 1020 ms, so the modern block is not paying for its score with extra compute.
+- The minutes recorded per run aren't comparable: the laptop ran other work, and modern seed 0 includes about five hours of sleep (its saved run shows 336 minutes).

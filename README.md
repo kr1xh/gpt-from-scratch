@@ -47,6 +47,7 @@ The speaker names, line breaks and most of the words are already in place. The l
 [REPORT.md](REPORT.md) has the studies, one question per section. So far:
 - Training on this engine follows PyTorch to within float32 rounding over 500 steps (float64 agrees to 10⁻¹⁵), at 2–4× PyTorch's time per step.
 - At equal compute, byte-level BPE with 512 ids reaches 2.37 validation bits per character, against 2.55 for characters. 1024 ids gave no further gain.
+- At the same size and steps, the Llama-style block (RMSNorm, SwiGLU, RoPE, grouped-query attention) reaches 2.28 bits per character against 2.55 for the GPT-2 block, over 3 seeds each. RoPE alone gives three quarters of that and SwiGLU most of the rest. RMSNorm and GQA leave the score unchanged.
 
 ## Roadmap
 
