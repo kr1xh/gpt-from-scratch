@@ -30,15 +30,17 @@ def attention_maps(model, idx) -> list:
 
 @contextmanager
 def ablated(model, heads):
-    """Within the block, the given (layer, head) pairs output zeros instead of their mix of values."""
+    """Within the block, the given (layer, head) pairs output zeros instead of their mix of values.
+    On exit each layer gets back the heads it had, so these can be nested."""
+    before = [block.attn.ablated_heads for block in model.blocks]
     for layer, head in heads:
         attn = model.blocks[layer].attn
         attn.ablated_heads = tuple(attn.ablated_heads) + (head,)
     try:
         yield model
     finally:
-        for block in model.blocks:
-            block.attn.ablated_heads = ()
+        for block, previous in zip(model.blocks, before):
+            block.attn.ablated_heads = previous
 
 
 def logit_lens(model, idx) -> list:

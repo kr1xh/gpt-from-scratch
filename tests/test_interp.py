@@ -48,6 +48,17 @@ def test_ablation_is_undone_when_the_block_ends():
         np.testing.assert_array_equal(m(idx)[0].data, before)
 
 
+def test_leaving_a_nested_ablation_keeps_the_outer_one():
+    m = model()
+    idx = np.zeros((1, 4), dtype=int)
+    with no_grad():
+        with interp.ablated(m, [(0, 1)]):
+            outer = m(idx)[0].data
+            with interp.ablated(m, [(1, 2)]):
+                pass
+            np.testing.assert_array_equal(m(idx)[0].data, outer)
+
+
 def test_the_logit_lens_of_the_last_layer_is_the_model_itself():
     m = model()
     idx = np.random.default_rng(4).integers(0, 13, (2, 7))
