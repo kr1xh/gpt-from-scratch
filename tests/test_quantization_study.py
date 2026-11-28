@@ -33,7 +33,19 @@ def test_every_scheme_is_scored_and_sized_per_model(tmp_path, checkpoints):
     assert [m["name"] for m in summary["models"]] == ["gpt2", "modern"]
     for m in summary["models"]:
         rows = {r["scheme"]: r for r in m["schemes"]}
-        assert list(rows) == ["float32", "int8", "int4-g8", "int4-channel"]
+        assert list(rows) == ["float32", "int8", "int4-g8", "int4-channel", "int4-g8, int8 tables"]
+        tables = [n for n in ("wte.weight", "wpe.weight") if n in dict(sample.load(m["checkpoint"])[0].named_parameters())]
+        model, tok = sample.load(m["checkpoint"])
+        emb, emb_report = quant.quantize_model(model, bits=8, names=tables)
+        rest = [n for n, p in model.named_parameters() if p.data.ndim == 2 and n not in tables]
+        mixed, mixed_report = quant.quantize_model(emb, bits=4, group=8, names=rest)
+        _, val = data.split(np.array(tok.encode(checkpoints[1].read_text(encoding="utf-8"))))
+        mixed_row = rows["int4-g8, int8 tables"]
+        assert mixed_row["bits_per_byte"] == evaluate.bits_per_byte(mixed, tok, val)["bits_per_byte"]
+        vectors = sum(p.size for p in model.parameters() if p.data.ndim == 1)
+        assert mixed_row["bytes"] == (sum(emb_report["quantized"].values()) + sum(mixed_report["quantized"].values())
+                                      + 4 * vectors)
+        assert rows["int4-g8"]["bytes"] < mixed_row["bytes"] < rows["int8"]["bytes"]
         model, tok = sample.load(m["checkpoint"])
         _, val = data.split(np.array(tok.encode(checkpoints[1].read_text(encoding="utf-8"))))
         assert rows["float32"]["bits_per_byte"] == evaluate.bits_per_byte(model, tok, val)["bits_per_byte"]
