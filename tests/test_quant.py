@@ -48,7 +48,8 @@ def test_the_stored_float16_scale_never_rounds_below_the_true_one(top, bits, gro
 
 def test_int8_has_one_scale_per_output_channel_from_its_largest_weight():
     w = np.array([[1.0, -2.0, 0.0], [-0.3, 1.2, 0.0]], dtype=np.float32)  # (in=2, out=3)
-    packed = quant.quantize(w, 8, axis=0)
+    with np.errstate(all="raise"):  # the all-zero channel must not divide 0 by 0
+        packed = quant.quantize(w, 8, axis=0)
     np.testing.assert_allclose(packed["scale"].astype(np.float32).ravel(), [1 / 127, 2 / 127, 0], rtol=1e-3)
     np.testing.assert_array_equal(quant.codes(packed), [[127, -127, 0], [-38, 76, 0]])  # -38.1 and 76.2
     np.testing.assert_array_equal(quant.dequantize(packed)[:, 2], 0)  # an all-zero channel stays zero
@@ -61,6 +62,13 @@ def test_4_bit_groups_run_along_the_input_axis_and_the_last_may_be_short():
     assert packed["scale"].shape == (2, 2)
     np.testing.assert_allclose(packed["scale"].astype(np.float32)[:, 0], [0.1, 1.0], rtol=1e-3)
     np.testing.assert_allclose(quant.dequantize(packed), w, rtol=1e-3)
+
+
+def test_a_group_longer_than_the_input_is_one_scale_per_channel():
+    w = np.random.default_rng(0).normal(size=(40, 3)).astype(np.float32)
+    whole = quant.quantize(w, 4, group=10**12)  # no padding to the group's length
+    assert whole["scale"].shape == (1, 3)
+    np.testing.assert_array_equal(quant.dequantize(whole), quant.dequantize(quant.quantize(w, 4, group=40)))
 
 
 def test_axis_1_quantizes_each_row():
@@ -121,9 +129,10 @@ def test_by_default_every_matrix_is_quantized_and_vectors_stay_float():
 
 
 def test_the_tied_embedding_is_quantized_per_token_and_stays_tied():
-    q, _ = quant.quantize_model(model(), bits=8, names=["wte.weight"])
-    w = model().wte.weight.data
-    np.testing.assert_allclose(q.wte.weight.data, quant.dequantize(quant.quantize(w, 8, axis=1)))
+    q, _ = quant.quantize_model(model(), bits=8, names=["wte.weight", "wpe.weight"])
+    for table in ("wte", "wpe"):  # embedding tables get a scale per row: per token, per position
+        w = getattr(model(), table).weight.data
+        np.testing.assert_allclose(getattr(q, table).weight.data, quant.dequantize(quant.quantize(w, 8, axis=1)))
     idx = np.array([[1, 2, 3]])
     with no_grad():
         logits = q(idx)[0].data

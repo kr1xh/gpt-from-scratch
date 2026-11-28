@@ -21,6 +21,7 @@ def quantize(w: np.ndarray, bits: int, group: int | None = None, axis: int = 0) 
     w = np.asarray(w, dtype=np.float32)
     w = w if axis == 0 else w.T
     rows, cols = w.shape
+    group = group and min(group, rows)  # a group longer than the input is one scale per channel
     g = group or rows
     n_groups = -(-rows // g)
     padded = np.zeros((n_groups * g, cols), np.float32)  # zeros don't change a group's largest magnitude
