@@ -114,5 +114,5 @@ Sections 1 and 2 were run at v0.1.0. Since then `scratchgpt.train` draws its bat
 **Limits.**
 - One seed for each single-part variant. Their differences from GPT-2 under about 0.04 bits (RMSNorm, GQA) are not distinguishable from zero.
 - One dataset, one size, one context length and 1500 steps. RoPE's advantage over a learned table may shrink in longer runs that give the table time to train.
-- Equal parameters are not equal compute: SwiGLU has three MLP matrices instead of two and RoPE adds rotations, so the variants' FLOPs per step differ slightly. A separate benchmark measured the modern block's training step at 927 ms against GPT-2's 1020 ms, so the modern block is not paying for its score with extra compute.
+- Equal parameters are not equal compute: SwiGLU has three MLP matrices instead of two and RoPE adds rotations, so the variants' FLOPs per step differ slightly. A separate benchmark measured a modern block with the default MLP width (0.73M parameters, so smaller than the one here) at 927 ms per training step against GPT-2's 1020 ms. The matched-size modern block wasn't timed separately, and the run times below can't settle it.
 - The minutes recorded per run aren't comparable: the laptop ran other work, and modern seed 0 includes about five hours of sleep (its saved run shows 336 minutes).
