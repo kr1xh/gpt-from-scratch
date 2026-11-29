@@ -28,7 +28,7 @@ from scratchgpt.train import OPTIMIZERS
 # each lr doubles or triples the last; the top of each was added after the first pass found the
 # best lr at the old top for SGD, momentum and Adam
 GRID = ("sgd:0.1,0.3,1,3;momentum:0.03,0.1,0.3,1;adam:1e-3,2e-3,4e-3,8e-3;adamw:1e-3,2e-3,4e-3,8e-3;"
-        "muon:1e-3,2e-3,4e-3,8e-3")
+        "muon:1e-3,2e-3,4e-3,8e-3,1.6e-2,3.2e-2")  # Muon was still improving at 8e-3
 DECOUPLED = ("adamw", "muon")
 
 
