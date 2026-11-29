@@ -47,3 +47,33 @@ def test_the_same_seed_gives_the_same_run(optimizer):
     run = dict(p=5, frac=0.6, steps=5, lr=1e-2, weight_decay=1.0, d_model=16, n_head=2, eval_every=2,
                seed=1, optimizer=optimizer)
     assert grokking.train(**run) == grokking.train(**run)
+
+
+def test_grokfast_adds_lambda_times_the_gradient_ema_and_starts_the_ema_at_the_first_gradient():
+    from scratchgpt.tensor import Tensor
+    w = Tensor(np.zeros(3), requires_grad=True)
+    fast = grokking.GrokfastEMA([w], alpha=0.9, lamb=2.0)
+    g1, g2 = np.array([1.0, -2.0, 0.5]), np.array([3.0, 0.0, -1.0])
+    w.grad = g1.copy()
+    fast.apply()
+    np.testing.assert_allclose(w.grad, g1 + 2.0 * g1)
+    w.grad = g2.copy()
+    fast.apply()
+    ema = 0.9 * g1 + 0.1 * g2
+    np.testing.assert_allclose(w.grad, g2 + 2.0 * ema)
+
+
+def test_grokfast_skips_parameters_without_a_gradient():
+    from scratchgpt.tensor import Tensor
+    w = Tensor(np.zeros(2), requires_grad=True)
+    grokking.GrokfastEMA([w]).apply()
+    assert w.grad is None
+
+
+def test_training_with_grokfast_changes_the_run_and_lamb_zero_does_not():
+    kw = dict(p=7, frac=0.5, steps=3, eval_every=1, d_model=16, n_head=2, seed=0)
+    plain = grokking.train(**kw)
+    off = grokking.train(**kw, grokfast_lamb=0.0)
+    on = grokking.train(**kw, grokfast_lamb=2.0)
+    assert [h["train_loss"] for h in off] == [h["train_loss"] for h in plain]
+    assert on[-1]["train_loss"] != plain[-1]["train_loss"]

@@ -29,6 +29,23 @@ def first_step(history: list, key: str, threshold: float):
     return next((h["step"] for h in history if h[key] >= threshold), None)
 
 
+class GrokfastEMA:
+    """Grokfast-EMA (Lee et al. 2024, arXiv:2405.20233): keep an exponential moving average of
+    each gradient, the slow part of its history, and add lamb times it back before the optimizer
+    step. The average starts at the first gradient it sees."""
+
+    def __init__(self, params, alpha: float = 0.98, lamb: float = 2.0):
+        self.params, self.alpha, self.lamb = list(params), alpha, lamb
+        self.ema = [None] * len(self.params)
+
+    def apply(self):
+        for i, p in enumerate(self.params):
+            if p.grad is None:
+                continue
+            self.ema[i] = p.grad.copy() if self.ema[i] is None else self.alpha * self.ema[i] + (1 - self.alpha) * p.grad
+            p.grad = p.grad + self.lamb * self.ema[i]
+
+
 def _loss_and_accuracy(model, x, y):
     logits, _ = model(x)
     answer = logits[:, -1]  # the prediction made at the "=" token
@@ -37,13 +54,16 @@ def _loss_and_accuracy(model, x, y):
 
 def train(p: int = 97, frac: float = 0.4, steps: int = 10000, lr: float = 1e-3, weight_decay: float = 1.0,
           optimizer: str = "adamw", d_model: int = 128, n_head: int = 4, n_layer: int = 1, warmup: int = 10,
-          eval_every: int = 100, seed: int = 0, log=None) -> list:
+          eval_every: int = 100, seed: int = 0, log=None, grokfast_lamb: float = 0.0,
+          grokfast_alpha: float = 0.98) -> list:
     """Full-batch training with a constant lr after a short warmup. Every `eval_every` steps (and
-    at the last) it logs the loss and accuracy on both parts, measured before that step's update."""
+    at the last) it logs the loss and accuracy on both parts, measured before that step's update.
+    A nonzero `grokfast_lamb` filters the gradients with GrokfastEMA before each step."""
     data = modular_addition(p, frac, seed)
     cfg = GPTConfig(vocab_size=p + 1, block_size=3, n_layer=n_layer, n_head=n_head, d_model=d_model)
     model = GPT(cfg, rng=np.random.default_rng([seed, 0]))
     opts = make_optimizers(model, lr, weight_decay, optimizer)
+    fast = GrokfastEMA(model.parameters(), grokfast_alpha, grokfast_lamb) if grokfast_lamb else None
     history = []
     for step in range(steps):
         for opt in opts:
@@ -58,6 +78,8 @@ def train(p: int = 97, frac: float = 0.4, steps: int = 10000, lr: float = 1e-3, 
             if log:
                 log(history[-1])
         loss.backward()
+        if fast:
+            fast.apply()
         for opt in opts:
             opt.step()
     return history
