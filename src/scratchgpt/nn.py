@@ -168,6 +168,14 @@ class KVCache:
             self.layers[layer] = (concat([old_k, k], axis=2), concat([old_v, v], axis=2))
         return self.layers[layer]
 
+    def truncate(self, length: int) -> None:
+        """Keep only the first `length` tokens, as if the rest had never been fed (speculative
+        decoding takes back the draft tokens the target rejected)."""
+        if not 0 <= length <= self.length:
+            raise ValueError(f"can't keep {length} of the {self.length} cached tokens")
+        self.layers = [(k[:, :, :length], v[:, :, :length]) for k, v in self.layers]
+        self.length = length
+
 
 class CausalSelfAttention(Module):
     """Multi-head attention where position t can only look at positions <= t. With n_kv_head < n_head,

@@ -50,6 +50,7 @@ The speaker names, line breaks and most of the words are already in place. The l
 - At the same size and steps, the Llama-style block (RMSNorm, SwiGLU, RoPE, grouped-query attention) reaches 2.28 bits per character against 2.55 for the GPT-2 block, over 3 seeds each. RoPE alone gives three quarters of that and SwiGLU most of the rest. RMSNorm and GQA leave the score unchanged.
 - Quantized after training, int8 weights (3.9× smaller) cost nothing measurable. 4-bit in groups of 32, with the embedding tables kept in int8, is 6.6 to 6.7× smaller and costs 0.007 bits per character on the modern block and 0.016 on GPT-2.
 - The trained modern model has no induction heads. Seeing the same 64 characters just before doesn't help it predict them, so it isn't copying from its context at all.
+- Speculative decoding with a draft that has no network, just counts of what followed each 4-character context in the training text, generates 2.2–2.6× faster with exactly the target's output. Trained drafts reach 1.1–1.4×, because on this engine a small network costs a quarter to half of a target step.
 
 ## Roadmap
 
@@ -66,7 +67,7 @@ Written from the papers, not ported. Ideas and inspiration from:
 
 - Andrej Karpathy's [micrograd](https://github.com/karpathy/micrograd) and [nanoGPT](https://github.com/karpathy/nanoGPT); Keller Jordan's [modded-nanoGPT](https://github.com/KellerJordan/modded-nanogpt) and Muon write-up
 - Vaswani et al., *Attention Is All You Need* (2017); Radford et al., *Language Models are Unsupervised Multitask Learners* (GPT-2, 2019); Su et al., *RoFormer* (RoPE, 2021); Zhang and Sennrich, *RMSNorm* (2019); Shazeer, *GLU Variants Improve Transformer* (2020); Ainslie et al., *GQA* (2023)
-- Fedus et al., *Switch Transformers* (2021); Power et al., *Grokking* (2022); Olsson et al., *In-context Learning and Induction Heads* (2022); Leviathan et al., *Fast Inference from Transformers via Speculative Decoding* (2023)
+- Fedus et al., *Switch Transformers* (2021); Power et al., *Grokking* (2022); Olsson et al., *In-context Learning and Induction Heads* (2022); Leviathan et al., *Fast Inference from Transformers via Speculative Decoding* (2023); He et al., *REST: Retrieval-Based Speculative Decoding* (2023)
 
 TinyShakespeare is downloaded at run time and is not part of this repository.
 

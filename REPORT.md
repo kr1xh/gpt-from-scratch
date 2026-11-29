@@ -192,3 +192,37 @@ Sizes are within 1 KB between the two models, except in the last row, where GPT-
 - One checkpoint, 32 sequences per test, one sequence length (64 + 64).
 - Ablation zeroes a head's output. It doesn't replace it with its mean output, which would disturb the model less.
 - The prefix-matching score needs the repeat to start at a fixed offset. Copying from other distances isn't measured.
+
+---
+
+## 6. Does speculative decoding speed up generation on a CPU, and what makes a good draft?
+
+`python -m experiments.speculative --target models/modern_block-modern-s0.npz` (about 15 minutes, drafts included; time it on an idle CPU)
+
+**Setup.** The target is the modern block from section 3 (seed 0, 818k parameters). Each round, a draft proposes k characters and the target checks them all in one cached pass. Rejections are resampled as in Leviathan et al. 2023 (`scratchgpt.speculative`), so the output has exactly the target's distribution. Three drafts, all with the target's tokenizer:
+- **tiny:** a trained modern block with 1 layer, width 32 and 15k parameters
+- **small:** a trained modern block with 2 layers, width 64 and 104k parameters
+- **n-gram:** no network at all, just counts of which character followed each context of up to 4 characters in the training split. It reads the longest context it has seen, smoothed as (count + 0.1) / (total + 0.1 V), a table of 61k contexts (`NGramDraft`). This is the datastore-draft idea of REST (He et al. 2023) in its simplest form. Order 5 was chosen by validation loss before any timing.
+
+Four 16-character validation prompts are each continued by 112 characters, at k = 1 to 8, greedy and sampled at temperature 1. Wall-clock time is the fastest of 3 repeats, against the target generating alone with its KV cache. The draft's cost c is its own generation time over the target's.
+
+![Acceptance and speed-up against k for the three drafts](docs/figures/speculative.png)
+
+| Draft | Validation bits per character | Cost per token, c | Best speed-up, greedy | Best speed-up, sampled |
+|---|---|---|---|---|
+| tiny (15k parameters) | 2.97 | 0.25 | 1.18 (k = 3) | 1.29 (k = 4) |
+| small (104k parameters) | 2.52 | 0.43 | 1.39 (k = 4) | 1.26 (k = 3) |
+| n-gram (61k contexts) | 2.51 | 0.027 | 2.56 (k = 6) | 2.44 (k = 8) |
+
+**Answer.**
+- **Yes, and the best draft has no network.** The n-gram table generates 2.2 to 2.6 times faster than the target alone from k = 3 on. The trained drafts reach 1.1 to 1.4 times at best. Every greedy run produced exactly the target's own output.
+- **The draft's cost decides it, not its quality.** The n-gram table predicts the text as well as the 104k-parameter draft (2.51 against 2.52 bits). It is accepted a little less often (0.38–0.44 against 0.54–0.61 at k = 4). A dictionary lookup costs 3% of a target step, while a 2-layer network costs 43%. In this engine a decoding step is mostly fixed overhead per call: each layer runs a few dozen small NumPy operations on vectors of 32 to 128 numbers, and their fixed cost doesn't shrink with the width. So a network 8 times smaller is nowhere near 8 times cheaper.
+- **Acceptance falls with k, as it should.** It falls from 0.6–0.7 at k = 1 to 0.2–0.4 at k = 8. Each extra proposal has to survive all the earlier ones. With a near-free draft, long proposals still pay off. With the trained drafts the gain peaks at k = 3 or 4, then shrinks.
+- **The formula underestimates the gain at large k.** The prediction, (1 − α^(k+1)) / ((1 − α)(k c + 1)), counts model calls only. It is close at k = 1 and 2. From k = 3 on, measured speed-ups beat it by 1.2 to 3.1×, for example 2.56 against a predicted 1.26 for the n-gram at k = 6. My explanation, not yet tested: the plain loop also pays per token for a full sort, a softmax and a sample, while the speculative loop scores k + 1 positions per round with one call. Profiling the two loops per token would check it.
+
+**A timing lesson.** The first run of this study, overnight, measured a slowdown in every setting (0.14 to 0.69×). It also measured the drafts' costs at 0.57 and 1.01. Something else was using the CPU during it. The run above paused the other trainings for its 15 minutes. Wall-clock results on a shared laptop are only as good as the quietest minutes they were measured in.
+
+**Limits.**
+- One target, four prompts of 112 characters, one timing run (the best of 3 repeats). The curves are noisy at the level of ±0.2× between neighbouring k.
+- The n-gram draft works because the target is character-level and its training text is at hand. With large vocabularies, longer contexts get sparse, which is why REST retrieves from a datastore instead.
+- Times are for this NumPy engine on a 4-core CPU. On a GPU, where a forward pass costs about the same for k tokens as for one, the trade-offs differ.
