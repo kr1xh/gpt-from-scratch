@@ -2,7 +2,8 @@
 
 The target is the modern block from experiments.modern_block (seed 0). Two drafts with the same
 block design and tokenizer are trained for this: a tiny one (1 layer, width 32) and a small one
-(2 layers, width 64). From validation-text prompts, each draft proposes k tokens per round, greedy
+(2 layers, width 64). A third draft has no network: an order-5 n-gram count table of the training
+text (scratchgpt.speculative.NGramDraft), whose order was picked by validation loss. From validation-text prompts, each draft proposes k tokens per round, greedy
 and sampled at temperature 1, and the run is timed against the target generating alone with its
 KV cache. Greedy output is checked to be the target's own.
 
@@ -32,6 +33,13 @@ def predicted_speedup(acceptance: float, k: int, cost_ratio: float) -> float:
     return tokens / (k * cost_ratio + 1)
 
 
+def ngram_bits(draft, ids) -> float:
+    """Bits per token of the n-gram draft on ids, each token read after the ones before it."""
+    ids = list(ids)
+    logp = [draft.log_probs(ids[max(0, i - draft.order):i])[ids[i]] for i in range(1, len(ids))]
+    return float(-np.mean(logp) / np.log(2))
+
+
 def timed(fn, repeats: int):
     """The result of the fastest of `repeats` runs, and its seconds."""
     best = None
@@ -59,7 +67,7 @@ def spec(target, draft, prompts, tokens, k, temperature, seed):
 
 
 INK, INK_2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
-COLORS = {"tiny": "#2a78d6", "small": "#eb6834"}
+COLORS = {"tiny": "#2a78d6", "small": "#eb6834", "ngram": "#1baf7a"}
 STYLES = {"greedy": "-", "sampled": (0, (4, 3))}
 
 
@@ -112,6 +120,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--tokens", type=int, default=112, help="new tokens per prompt")
     ap.add_argument("--repeats", type=int, default=3, help="timed runs; the fastest counts")
     ap.add_argument("--draft-steps", type=int, default=1500)
+    ap.add_argument("--ngram-order", type=int, default=5, help="0 leaves out the n-gram draft")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out-dir", default=".")
     args, passthrough = ap.parse_known_args(argv)  # the rest go to train for the drafts
@@ -120,7 +129,7 @@ def main(argv=None) -> dict:
 
     target, tok = sample.load(args.target)
     text = Path(args.data).read_text(encoding="utf-8") if args.data else data.load_tinyshakespeare()
-    _, val = data.split(np.array(tok.encode(text)))
+    train_ids, val = data.split(np.array(tok.encode(text)))
     starts = np.random.default_rng(args.seed).integers(0, len(val) - args.prompt_length, args.prompts)
     prompts = [val[None, s:s + args.prompt_length] for s in starts]
 
@@ -130,19 +139,25 @@ def main(argv=None) -> dict:
             lambda: plain(target, prompts, args.tokens, temperature, args.seed), args.repeats)
 
     drafts, rows = {}, []
-    for name, size in DRAFTS.items():
-        run_name = f"speculative-draft-{name}"
-        data_args = ["--data", args.data] if args.data else []
-        metrics = train_or_resume(["--name", run_name, "--out-dir", str(out), *data_args, *passthrough, *MODERN,
-                                   *size, "--steps", str(args.draft_steps)])
-        draft, draft_tok = sample.load(out / "models" / f"{run_name}.npz")
-        ids = list(range(tok.vocab_size))
-        if draft_tok.vocab_size != tok.vocab_size or draft_tok.decode(ids) != tok.decode(ids):
-            raise ValueError(f"the {name} draft's tokenizer differs from the target's")
+    names = [*DRAFTS, *(["ngram"] if args.ngram_order else [])]
+    for name in names:
+        if name == "ngram":
+            draft = speculative.NGramDraft(train_ids, tok.vocab_size, order=args.ngram_order)
+            info = {"params": sum(len(t) for t in draft.tables),  # contexts stored, not weights
+                    "val_bits_per_byte": ngram_bits(draft, val)}
+        else:
+            run_name = f"speculative-draft-{name}"
+            data_args = ["--data", args.data] if args.data else []
+            metrics = train_or_resume(["--name", run_name, "--out-dir", str(out), *data_args, *passthrough, *MODERN,
+                                       *DRAFTS[name], "--steps", str(args.draft_steps)])
+            draft, draft_tok = sample.load(out / "models" / f"{run_name}.npz")
+            ids = list(range(tok.vocab_size))
+            if draft_tok.vocab_size != tok.vocab_size or draft_tok.decode(ids) != tok.decode(ids):
+                raise ValueError(f"the {name} draft's tokenizer differs from the target's")
+            info = {"params": metrics["config"]["params"], "val_bits_per_byte": metrics["final"]["val_bits_per_byte"]}
         _, draft_seconds = timed(lambda: plain(draft, prompts, args.tokens, 0.0, args.seed), args.repeats)
         cost_ratio = draft_seconds / baseline_seconds["greedy"]
-        drafts[name] = {"params": metrics["config"]["params"], "val_bits_per_byte": metrics["final"]["val_bits_per_byte"],
-                        "cost_ratio": cost_ratio}
+        drafts[name] = {**info, "cost_ratio": cost_ratio}
         for k in ks:
             for mode, temperature in MODES.items():
                 (outs, totals), seconds = timed(

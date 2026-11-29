@@ -102,3 +102,55 @@ def test_draft_and_target_must_share_a_vocabulary():
     other = GPT(GPTConfig(vocab_size=7, block_size=24, n_layer=1, n_head=1, d_model=8))
     with pytest.raises(ValueError):
         speculative.generate(gpt(TARGETS["gpt2"], 0), other, np.array([[1]]), 3, k=2)
+
+
+# ---- the n-gram draft ------------------------------------------------------------------------
+from scratchgpt.nn import KVCache  # noqa: E402
+
+CORPUS = [0, 1, 2, 0, 1, 2, 0, 1, 3]  # after (0, 1): 2 twice, 3 once
+
+
+def ngram_probs(draft, history):
+    logits, _ = draft(np.array([history]))
+    return np.exp(logits.data[0, -1])
+
+
+def test_ngram_draft_gives_smoothed_counts_of_what_followed_the_longest_seen_context():
+    draft = speculative.NGramDraft(CORPUS, vocab_size=5, order=3, alpha=0.5)
+    q = ngram_probs(draft, [4, 0, 1])
+    np.testing.assert_allclose(q, (np.array([0, 0, 2, 1, 0]) + 0.5) / (3 + 0.5 * 5))
+    np.testing.assert_allclose(ngram_probs(draft, [1, 2]), ngram_probs(draft, [2]))  # (1, 2) -> 0, as after 2
+
+
+def test_ngram_draft_backs_off_to_shorter_contexts_it_has_seen():
+    draft = speculative.NGramDraft(CORPUS, vocab_size=5, order=3, alpha=0.5)
+    after_1 = (np.array([0, 0, 2, 1, 0]) + 0.5) / (3 + 0.5 * 5)  # (4, 1) never seen; 1 alone was
+    np.testing.assert_allclose(ngram_probs(draft, [4, 1]), after_1)
+    unigram = (np.bincount(CORPUS, minlength=5) + 0.5) / (len(CORPUS) + 0.5 * 5)  # 4 never seen at all
+    np.testing.assert_allclose(ngram_probs(draft, [4]), unigram)
+
+
+def test_ngram_draft_with_a_cache_matches_one_call_and_can_be_truncated():
+    draft = speculative.NGramDraft(CORPUS, vocab_size=5, order=3)
+    seq = [0, 1, 2, 0, 4, 1]
+    whole, _ = draft(np.array([seq]))
+    cache = KVCache()
+    first, _ = draft(np.array([seq[:2]]), cache=cache)
+    rest, _ = draft(np.array([seq[2:]]), cache=cache)
+    assert cache.length == len(seq)
+    np.testing.assert_array_equal(np.concatenate([first.data, rest.data], axis=1), whole.data)
+    cache.truncate(3)
+    again, _ = draft(np.array([[1, 1]]), cache=cache)
+    expected, _ = draft(np.array([seq[:3] + [1, 1]]))
+    np.testing.assert_array_equal(again.data[0], expected.data[0, 3:])
+
+
+@pytest.mark.parametrize("k", [1, 4])
+def test_greedy_speculative_output_with_an_ngram_draft_is_the_targets_greedy_output(k):
+    target = gpt(TARGETS["modern"], 0)
+    corpus = generate(target, np.array([[3, 1, 4]]), 21, top_k=1)[0].tolist()  # text the target likes
+    draft = speculative.NGramDraft(corpus, vocab_size=13, order=3)
+    prompt = np.array([[2, 7]])
+    out, stats = speculative.generate(target, draft, prompt, 20, k=k, temperature=0)
+    np.testing.assert_array_equal(out, generate(target, prompt, 20, top_k=1))
+    assert stats["draft_calls"] > 0

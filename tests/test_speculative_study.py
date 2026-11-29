@@ -19,18 +19,21 @@ def setup(tmp_path_factory):
     return out, corpus
 
 
-def run(setup):
+def run(setup, *extra):
     out, corpus = setup
     return study.main(["--target", str(out / "models" / "target.npz"), "--data", str(corpus), "--out-dir", str(out),
                        "--k", "1,3", "--prompts", "2", "--prompt-length", "4", "--tokens", "10", "--repeats", "1",
-                       "--draft-steps", "20", *[a for a in SMALL if a not in ("--steps", "20")]])
+                       "--draft-steps", "20", "--ngram-order", "3", *extra,
+                       *[a for a in SMALL if a not in ("--steps", "20")]])
+
+ALL_DRAFTS = (*study.DRAFTS, "ngram")
 
 
 def test_every_draft_k_and_mode_is_measured_and_greedy_output_matches(setup):
     summary = run(setup)
     rows = summary["rows"]
     assert {(r["draft"], r["k"], r["mode"]) for r in rows} == {
-        (d, k, m) for d in study.DRAFTS for k in (1, 3) for m in ("greedy", "sampled")}
+        (d, k, m) for d in ALL_DRAFTS for k in (1, 3) for m in ("greedy", "sampled")}
     for r in rows:
         assert 0 <= r["acceptance"] <= 1
         assert r["accepted"] <= r["proposed"]
@@ -38,8 +41,24 @@ def test_every_draft_k_and_mode_is_measured_and_greedy_output_matches(setup):
         assert r["speedup"] == pytest.approx(base / r["seconds"])
         if r["mode"] == "greedy":
             assert r["same_as_target"] is True
-    for name in study.DRAFTS:
+    for name in ALL_DRAFTS:
         assert 0 < summary["drafts"][name]["cost_ratio"]  # a draft step against a target step
+    assert 0 < summary["drafts"]["ngram"]["val_bits_per_byte"] < 8
+
+
+def test_ngram_bits_scores_each_token_after_the_ones_before_it():
+    from scratchgpt.speculative import NGramDraft
+    import numpy as np
+    ids = [0, 1, 0, 1, 0, 2]
+    draft = NGramDraft(ids, vocab_size=3, order=2, alpha=0.5)
+    expected = -np.mean([draft.log_probs(ids[max(0, i - 2):i])[ids[i]] for i in range(1, 6)]) / np.log(2)
+    assert study.ngram_bits(draft, ids) == pytest.approx(expected)
+    after_0 = np.log((np.array([0, 2, 1]) + 0.5) / (3 + 1.5))  # 0 was followed by 1 twice and by 2 once
+    assert study.ngram_bits(draft, [0, 1]) == pytest.approx(-after_0[1] / np.log(2))
+
+
+def test_ngram_order_0_leaves_the_ngram_draft_out(setup):
+    assert "ngram" not in run(setup, "--ngram-order", "0")["drafts"]
 
 
 def test_the_predicted_speedup_follows_leviathan_et_al():

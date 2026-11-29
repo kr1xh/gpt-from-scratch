@@ -8,10 +8,61 @@ already gives the distribution of one more token. Every token then has exactly t
 distribution, while the target runs once per round instead of once per token. With temperature
 0 both models are greedy and the output is exactly the target's greedy output.
 """
+from types import SimpleNamespace
+
 import numpy as np
 
 from .nn import KVCache
-from .tensor import no_grad
+from .tensor import Tensor, no_grad
+
+
+class NGramDraft:
+    """A draft with no network: counts of which token followed each context of up to order - 1
+    tokens in a training text, like the datastore drafts of REST (He et al. 2023). It reads the
+    longest context it has seen and gives (count + alpha) / (total + alpha * V). Any distribution
+    keeps speculative decoding exact, and a dictionary lookup costs next to nothing per token.
+
+    Called like a GPT, draft(idx, cache=cache), it returns log-probabilities for every position of
+    idx (one row). The cache only keeps the tokens fed so far, so truncate() works as for a GPT."""
+
+    def __init__(self, ids, vocab_size: int, order: int = 4, alpha: float = 0.1, block_size: int = 10 ** 9):
+        self.config = SimpleNamespace(vocab_size=vocab_size, block_size=block_size)
+        self.order, self.alpha, self.V = order, alpha, vocab_size
+        ids = np.asarray(ids, dtype=np.int64)
+        self.tables = []  # per context length n: {context code: dense counts of the next token}
+        for n in range(order):
+            code = np.zeros(len(ids) - n, dtype=np.int64)
+            for j in range(n):  # code of ids[i - n:i] in base V, for every i >= n
+                code = code * vocab_size + ids[j:len(ids) - n + j]
+            keys, counts = np.unique(code * vocab_size + ids[n:], return_counts=True)
+            table = {}
+            for key, count in zip(keys.tolist(), counts.tolist()):
+                ctx, nxt = divmod(key, vocab_size)
+                table.setdefault(ctx, np.zeros(vocab_size))[nxt] = count
+            self.tables.append(table)
+
+    def log_probs(self, history: list) -> np.ndarray:
+        for n in range(min(self.order - 1, len(history)), -1, -1):
+            code = 0
+            for t in history[len(history) - n:]:
+                code = code * self.V + t
+            counts = self.tables[n].get(code)
+            if counts is not None:
+                return np.log((counts + self.alpha) / (counts.sum() + self.alpha * self.V))
+        return np.full(self.V, -np.log(self.V))  # an empty training text
+
+    def __call__(self, idx, cache=None):
+        idx = np.asarray(idx)
+        if idx.shape[0] != 1:
+            raise ValueError("the n-gram draft reads one sequence at a time")
+        history = list(cache.tokens[:cache.length]) if cache is not None and cache.length else []
+        rows = []
+        for t in idx[0].tolist():
+            history.append(t)
+            rows.append(self.log_probs(history))
+        if cache is not None:
+            cache.tokens, cache.length = history, len(history)
+        return Tensor(np.array(rows)[None]), None
 
 
 def probabilities(logits, temperature: float) -> np.ndarray:
