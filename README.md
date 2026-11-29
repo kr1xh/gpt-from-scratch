@@ -7,6 +7,8 @@ A small language model stack written from scratch in NumPy, sized to run on a la
 - optimizers up to **Muon**, plus quantization, speculative decoding and a browser demo
 - a set of **measured experiments**, each answering one question in `REPORT.md`
 
+**[Try it in the browser](https://kr1xh.github.io/gpt-from-scratch/):** the modern model from REPORT section 3, with int8 weights (838 KB), running in plain JavaScript.
+
 Work in progress. The plan is in the [milestones](https://github.com/kr1xh/gpt-from-scratch/milestones).
 
 ## Setup
@@ -41,6 +43,15 @@ Sir, well.
 ```
 
 The speaker names, line breaks and most of the words are already in place. The later releases try to beat this number at the same budget.
+
+## Browser demo
+
+`web/` is a static page with no build step. `web/model.js` reimplements the GPT's forward pass (both blocks, the KV cache) for inference, and a test runs it under node against the Python model on the same int8 weights, within 10⁻⁴ per logit. To export another char-level checkpoint and serve it locally:
+
+```bash
+python -m scratchgpt.export models/modern_block-modern-s0.npz web/weights
+python -m http.server --directory web 8000     # then open http://localhost:8000
+```
 
 ## Results
 
