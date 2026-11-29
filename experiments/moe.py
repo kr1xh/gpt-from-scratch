@@ -5,13 +5,15 @@ All runs use the modern block (RMSNorm, SwiGLU, rotary embeddings, grouped-query
 The dense model's SwiGLU MLP has width h (8d/3 rounded to a multiple of 8). The mixtures send
 each token to its top 2 of 4 or 8 SwiGLU experts of width h/2, so every token passes through
 the same number of MLP weights; the mixtures only hold more of them in total. A fourth run drops
-the load-balancing loss, to see what it is for.
+the load-balancing loss, to see what it is for. Dense and moe-8 are repeated over seeds, because
+their gap is about the size of the seed-to-seed spread measured in section 3.
 
     python -m experiments.moe     # about 2 hours on a 4-core CPU
 
 Load balance is the busiest expert's share of the assignments divided by the fair share 1/E
 (1 is perfect, E means one expert takes everything), taken at each eval on a validation batch.
-Writes results/moe-<variant>.json per run, results/moe.json and docs/figures/moe.png.
+Writes results/moe-<variant>.json per run (moe-<variant>-s<seed>.json for seeds after 0),
+results/moe.json and docs/figures/moe.png.
 """
 import argparse
 import json
@@ -21,6 +23,7 @@ from experiments.runs import train_or_resume
 from scratchgpt import train
 
 VARIANTS = ("dense", "moe-4", "moe-8", "moe-4-noaux")
+REPEATED = ("dense", "moe-8")  # the two that get several seeds
 
 
 def dense_hidden(d_model: int) -> int:
@@ -98,15 +101,23 @@ def main(argv=None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--variants", default=",".join(VARIANTS))
     ap.add_argument("--n-kv-head", type=int, default=2)
+    ap.add_argument("--seeds", type=int, default=3, help="seeds for dense and moe-8; the others run seed 0")
     ap.add_argument("--out-dir", default=".")
     args, passthrough = ap.parse_known_args(argv)  # the rest (model size, steps, --data) go to train
     out = Path(args.out_dir)
     d_model = train.parse(passthrough).d_model
 
-    runs, rows = {}, []
+    runs, rows, seeds = {}, [], {}
     for variant in args.variants.split(","):
-        metrics = train_or_resume(["--name", f"moe-{variant}", "--out-dir", str(out), *passthrough,
-                                   *variant_args(variant, d_model, args.n_kv_head)])
+        for seed in range(args.seeds if variant in REPEATED else 1):
+            name = f"moe-{variant}" + (f"-s{seed}" if seed else "")  # seed 0 keeps the name it was run under
+            extra = ["--seed", str(seed)] if seed else []
+            again = train_or_resume(["--name", name, "--out-dir", str(out), *passthrough,
+                                     *variant_args(variant, d_model, args.n_kv_head), *extra])
+            if variant in REPEATED:
+                seeds.setdefault(variant, []).append({"seed": seed, "val_bits_per_byte": again["final"]["val_bits_per_byte"]})
+            if seed == 0:
+                metrics = again
         runs[variant] = metrics
         last = metrics["evals"][-1]
         load = last.get("expert_load")
@@ -114,13 +125,16 @@ def main(argv=None) -> dict:
                      "val_bits_per_byte": metrics["final"]["val_bits_per_byte"],
                      "minutes": metrics["final"]["seconds"] / 60, "load": load,
                      "imbalance": max(imbalance(layer) for layer in load) if load else None})
-    summary = {"rows": rows, "passthrough": passthrough}
+    summary = {"rows": rows, "seeds": seeds, "passthrough": passthrough}
     (out / "results" / "moe.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     plot(runs, rows, out / "docs" / "figures" / "moe.png")
     for r in rows:
         balance = f", imbalance {r['imbalance']:.2f}" if r["imbalance"] is not None else ""
         print(f"{r['variant']:>12}: {r['val_bits_per_byte']:.4f} bits/char, {r['total_params']:,} params, "
               f"{r['minutes']:.0f} min{balance}")
+    for variant, scores in seeds.items():
+        values = [s["val_bits_per_byte"] for s in scores]
+        print(f"{variant:>12}: {len(values)} seeds, mean {sum(values) / len(values):.4f}, range {min(values):.4f}-{max(values):.4f}")
     return summary
 
 

@@ -54,3 +54,17 @@ def test_finished_runs_are_not_trained_again(tmp_path, monkeypatch):
     first = run(tmp_path)
     monkeypatch.setattr(train, "main", lambda *a: pytest.fail("a finished run was retrained"))
     assert run(tmp_path) == first
+
+
+def test_dense_and_moe_8_repeat_over_seeds_and_seed_0_keeps_its_run_name(tmp_path):
+    summary = run(tmp_path, "--seeds", "2")
+    rows = {r["variant"]: r for r in summary["rows"]}
+    for variant in ("dense", "moe-8"):
+        scores = summary["seeds"][variant]
+        assert [s["seed"] for s in scores] == [0, 1]
+        assert scores[0]["val_bits_per_byte"] == rows[variant]["val_bits_per_byte"]  # seed 0 is the row
+        again = json.loads((tmp_path / "results" / f"moe-{variant}-s1.json").read_text())
+        assert again["args"]["seed"] == 1
+        assert scores[1]["val_bits_per_byte"] == again["final"]["val_bits_per_byte"]
+    assert not (tmp_path / "results" / "moe-moe-4-s1.json").exists()  # the others run seed 0 only
+    assert set(summary["seeds"]) == {"dense", "moe-8"}
