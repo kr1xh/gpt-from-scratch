@@ -1,5 +1,6 @@
 """End to end on a tiny text: train writes metrics and a checkpoint, sample reads it back."""
 import json
+import math
 
 import numpy as np
 import pytest
@@ -185,3 +186,27 @@ def test_mlp_hidden_sets_the_width_of_the_mlp(tmp_path):
     model, _ = sample.load(tmp_path / "models" / "tiny.npz")
     assert metrics["config"]["mlp_hidden"] == 20
     assert dict(model.named_parameters())["blocks.0.mlp.gate.weight"].shape == (16, 20)
+
+
+@pytest.mark.parametrize("optimizer", ["adam", "sgd", "momentum", "muon"])
+def test_the_optimizer_option_changes_the_updates_not_the_start(tmp_path, optimizer):
+    adamw = run(tmp_path / "adamw", "--steps", "3")["train_loss"]
+    other = run(tmp_path / optimizer, "--steps", "3", "--optimizer", optimizer)
+    assert other["args"]["optimizer"] == optimizer
+    assert other["train_loss"][0] == adamw[0]  # same weights and batch before any update
+    assert other["train_loss"][1:] != adamw[1:]
+
+
+def test_momentum_is_not_plain_sgd(tmp_path):
+    sgd = run(tmp_path / "sgd", "--steps", "4", "--optimizer", "sgd")["train_loss"]
+    momentum = run(tmp_path / "momentum", "--steps", "4", "--optimizer", "momentum")["train_loss"]
+    # Nesterov momentum already looks ahead on the first update, so the runs part from step 1 on
+    assert sgd[0] == momentum[0] and sgd[1:] != momentum[1:]
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")  # the overflow is the point
+def test_a_run_whose_loss_blows_up_stops_and_says_where(tmp_path):
+    metrics = run(tmp_path, "--steps", "50", "--optimizer", "sgd", "--lr", "1e6", "--grad-clip", "1e9")
+    assert metrics["diverged_at"] == len(metrics["train_loss"]) - 1 < 49
+    assert not math.isfinite(metrics["train_loss"][-1])
+    assert not math.isfinite(metrics["final"]["val_bits_per_byte"])

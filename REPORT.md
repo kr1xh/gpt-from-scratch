@@ -226,3 +226,40 @@ Four 16-character validation prompts are each continued by 112 characters, at k 
 - One target, four prompts of 112 characters, one timing run (the best of 3 repeats). The curves are noisy at the level of ±0.2× between neighbouring k.
 - The n-gram draft works because the target is character-level and its training text is at hand. With large vocabularies, longer contexts get sparse, which is why REST retrieves from a datastore instead.
 - Times are for this NumPy engine on a 4-core CPU. On a GPU, where a forward pass costs about the same for k tokens as for one, the trade-offs differ.
+
+---
+
+## 7. Which optimizer trains the baseline best, how fast, and how picky is it about the learning rate?
+
+`python -m experiments.optimizers` (about 7 hours on a 4-core CPU: run it overnight)
+
+**Setup.**
+- Each optimizer trains the GPT-2-style baseline from section 2 (0.82M parameters, 1500 steps of 16 × 128 characters).
+- Only the optimizer and its peak learning rate change. Warmup, cosine schedule, clipping, batches and seed are the same for every run.
+- Each optimizer gets 4 to 6 learning rates, each double or triple the last, from its usual range upward. Grids were extended upward wherever the best rate sat at the top.
+- **Muon** (Jordan et al. 2024) orthogonalises the momentum of each hidden weight matrix with 5 Newton–Schulz steps. Its update is scaled by 0.2 · √max(rows, cols), so it is about the size of an AdamW update (Liu et al. 2025) and one learning rate serves both. The embedding table and the vectors in Muon's runs use AdamW.
+- **Weight decay** of 0.1 is decoupled, so AdamW and Muon get it. SGD, momentum and Adam get none, because 0.1 added to their gradients would be a different and much stronger regulariser.
+- **Scores:** validation bits per character on the whole split. Steps to target counts the steps until a 50-step running mean of the training loss drops below 2.75 bits. Spread is the range of final scores across an optimizer's learning rates.
+
+![Final score against learning rate, and the training loss of each optimizer's best run](docs/figures/optimizers.png)
+
+| Optimizer | Learning rates | Best lr | Best bits per character | Steps to 2.75 bits | Spread over lrs |
+|---|---|---|---|---|---|
+| SGD | 0.1 – 3 | 1 | 3.347 | never | 0.26 |
+| Nesterov momentum | 0.03 – 1 | 0.3 | 2.732 | 1079 | 0.59 |
+| Adam | 1e-3 – 8e-3 | 4e-3 | 2.417 | 525 | 0.26 |
+| AdamW | 1e-3 – 8e-3 | 4e-3 | 2.415 | 532 | 0.27 |
+| Muon | 1e-3 – 3.2e-2 | 8e-3 | **2.215** | **306** | 0.23 |
+
+**Answer.**
+- **Muon wins by a wide margin.** At its best rate, 8e-3, it reaches 2.215 bits per character, 0.20 better than AdamW's best (2.415) and five times the seed spread measured in section 3. It brings the training loss under 2.75 bits in 306 steps against AdamW's 532. It is also the least picky. From 4e-3 to 1.6e-2 its score moves by less than 0.01 bits, and its whole 32× range spans 0.23 bits, less than AdamW's 0.27 over 8×. Its best rate is twice AdamW's. The first pass found it at the top of the grid (8e-3), so 1.6e-2 and 3.2e-2 were added, and both are worse (2.222 and 2.276).
+- **It costs little per step.** Measured interleaved with AdamW on the same batch: Muon's optimizer step takes 139 ms against AdamW's 14 ms, next to 1.37 s for the forward and backward pass. Each step is about 9% slower, so Muon still gets under the target about 1.6× sooner in wall-clock time.
+- **Adam and AdamW tie.** 2.417 against 2.415, and they are within 0.03 of each other at every learning rate. At 1500 steps, weight decay of 0.1 makes no difference.
+- **The baseline's own learning rate was too low.** `train.py` defaults to 2e-3, which scores 2.523 here. That matches section 3's three GPT-2 seeds (2.523–2.561), as a check that this study reproduces the baseline. AdamW at 4e-3 is 0.11 bits better. Sections 2 and 3 compared models at the same 2e-3, so their comparisons are fair, but the absolute numbers are not each model's best.
+- **SGD is out of its depth.** Plain SGD never brings the training loss under 2.75 bits in 1500 steps at any learning rate. Momentum gets there only at its two highest rates, and it is the most sensitive to the rate (a 0.59-bit spread).
+
+**Limits.**
+- One seed per run. The 0.04-bit seed spread measured in section 3 is far smaller than the gaps between optimizers, but not between Adam and AdamW.
+- One model size and one length of training. Whether the gap holds for larger models or longer runs isn't tested here.
+- Muon's own settings (momentum 0.95, 5 Newton–Schulz steps) and AdamW's betas were not tuned.
+- The minutes each run took aren't comparable: the laptop ran other work and slept during some runs. Per-step costs come from the separate interleaved measurement.
