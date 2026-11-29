@@ -55,16 +55,18 @@ def _loss_and_accuracy(model, x, y):
 def train(p: int = 97, frac: float = 0.4, steps: int = 10000, lr: float = 1e-3, weight_decay: float = 1.0,
           optimizer: str = "adamw", d_model: int = 128, n_head: int = 4, n_layer: int = 1, warmup: int = 10,
           eval_every: int = 100, seed: int = 0, log=None, grokfast_lamb: float = 0.0,
-          grokfast_alpha: float = 0.98) -> list:
+          grokfast_alpha: float = 0.98, stop_after: int | None = None, stop_threshold: float = 0.99) -> list:
     """Full-batch training with a constant lr after a short warmup. Every `eval_every` steps (and
     at the last) it logs the loss and accuracy on both parts, measured before that step's update.
-    A nonzero `grokfast_lamb` filters the gradients with GrokfastEMA before each step."""
+    A nonzero `grokfast_lamb` filters the gradients with GrokfastEMA before each step. With
+    `stop_after`, training ends at the first eval at least that many steps after test accuracy first
+    reached `stop_threshold`, so a run is watched for a while after it generalises, not forever."""
     data = modular_addition(p, frac, seed)
     cfg = GPTConfig(vocab_size=p + 1, block_size=3, n_layer=n_layer, n_head=n_head, d_model=d_model)
     model = GPT(cfg, rng=np.random.default_rng([seed, 0]))
     opts = make_optimizers(model, lr, weight_decay, optimizer)
     fast = GrokfastEMA(model.parameters(), grokfast_alpha, grokfast_lamb) if grokfast_lamb else None
-    history = []
+    history, reached = [], None
     for step in range(steps):
         for opt in opts:
             opt.lr = lr * min(1.0, (step + 1) / warmup)
@@ -77,6 +79,11 @@ def train(p: int = 97, frac: float = 0.4, steps: int = 10000, lr: float = 1e-3, 
                             "test_loss": test_loss.item(), "test_acc": test_acc})
             if log:
                 log(history[-1])
+            if stop_after is not None:
+                if reached is None and test_acc >= stop_threshold:
+                    reached = step
+                if reached is not None and step >= reached + stop_after:
+                    break
         loss.backward()
         if fast:
             fast.apply()

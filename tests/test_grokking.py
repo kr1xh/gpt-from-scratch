@@ -77,3 +77,10 @@ def test_training_with_grokfast_changes_the_run_and_lamb_zero_does_not():
     on = grokking.train(**kw, grokfast_lamb=2.0)
     assert [h["train_loss"] for h in off] == [h["train_loss"] for h in plain]
     assert on[-1]["train_loss"] != plain[-1]["train_loss"]
+
+
+def test_training_stops_a_set_number_of_steps_after_test_accuracy_first_reaches_the_threshold():
+    kw = dict(p=7, frac=0.5, steps=40, eval_every=5, d_model=16, n_head=2, seed=0)
+    history = grokking.train(**kw, stop_after=10, stop_threshold=0.0)  # reached at step 0
+    assert [h["step"] for h in history] == [0, 5, 10]
+    assert [h["step"] for h in grokking.train(**kw, stop_after=None)][-1] == 39  # no early stop
