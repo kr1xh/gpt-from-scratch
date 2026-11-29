@@ -176,7 +176,10 @@ class Tensor:
 
             def backward_2d(g):
                 g2 = g.reshape(-1, g.shape[-1])
-                return (g2 @ b.data.T).reshape(a.shape), a2.T @ g2
+                # Same product either way, but OpenBLAS ran a2.T @ g2 for a (128, 512) result up
+                # to 8x slower than (g2.T @ a2).T; it is the faster form when K < N
+                grad_b = (g2.T @ a2).T if b.shape[0] < b.shape[1] else a2.T @ g2
+                return (g2 @ b.data.T).reshape(a.shape), grad_b
             return Tensor._make((a2 @ b.data).reshape(*a.shape[:-1], b.shape[1]), (a, b), backward_2d)
 
         def backward(g):
@@ -211,14 +214,33 @@ class Tensor:
 
     def gelu(self):
         """GELU, tanh approximation (as in GPT-2)."""
+        # Written with in-place ops: each temporary array costs a full pass over memory, and this
+        # was 2x faster on a (32, 128, 512) input than the one-expression version
         x = self.data
         k = np.sqrt(2 / np.pi).astype(x.dtype)
+        c = x.dtype.type(0.044715)
         x2 = x * x  # x * x * x, not x ** 3: NumPy's general pow was 5x slower here
-        t = np.tanh(k * x * (1 + 0.044715 * x2))
-        out = 0.5 * x * (1 + t)
+        t = x2 * (c * k)
+        t += k
+        t *= x
+        np.tanh(t, out=t)  # t = tanh(k (x + c x^3))
+        out = t + 1
+        out *= x
+        out *= 0.5
 
         def backward(g):
-            return (g * (0.5 * (1 + t) + 0.5 * x * (1 - t * t) * k * (1 + 3 * 0.044715 * x2)),)
+            # d/dx = 0.5 (1 + t + x (1 - t^2) k (1 + 3 c x^2))
+            slope = x2 * (3 * c * k)
+            slope += k
+            d = t * t
+            np.subtract(1, d, out=d)
+            d *= x
+            d *= slope
+            d += t
+            d += 1
+            d *= 0.5
+            d *= g
+            return (d,)
         return Tensor._make(out, (self,), backward)
 
     def silu(self):
