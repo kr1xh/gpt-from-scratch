@@ -225,3 +225,19 @@ def test_the_load_balancing_weight_changes_the_updates(tmp_path):
     plain = run(tmp_path / "a", *moe, "--moe-aux", "0")["train_loss"]
     balanced = run(tmp_path / "b", *moe, "--moe-aux", "1")["train_loss"]
     assert plain[0] == balanced[0] and plain[1:] != balanced[1:]  # the logged loss is the cross-entropy
+
+
+def test_keep_checkpoints_saves_the_weights_of_every_eval(tmp_path):
+    run(tmp_path, "--steps", "45", "--keep-checkpoints")
+    saved = sorted(p.name for p in (tmp_path / "models").glob("tiny-step*.npz"))
+    assert saved == ["tiny-step0.npz", "tiny-step20.npz", "tiny-step40.npz", "tiny-step44.npz"]
+    early, _ = sample.load(tmp_path / "models" / "tiny-step0.npz")
+    last, _ = sample.load(tmp_path / "models" / "tiny-step44.npz")
+    final, _ = sample.load(tmp_path / "models" / "tiny.npz")
+    np.testing.assert_array_equal(last.wte.weight.data, final.wte.weight.data)  # the last eval is the final model
+    assert not np.array_equal(early.wte.weight.data, last.wte.weight.data)
+
+
+def test_without_the_flag_only_the_latest_checkpoint_is_kept(tmp_path):
+    run(tmp_path, "--steps", "25")
+    assert not list((tmp_path / "models").glob("tiny-step*.npz"))
