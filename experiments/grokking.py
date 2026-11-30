@@ -86,6 +86,8 @@ def plot(rows: list, histories: dict, path: Path) -> None:
         first.plot(steps, [x["test_acc"] for x in h], color=COLORS[1], linewidth=2, label="test")
         first.set_title(f"{arm(rows[0])}, seed {rows[0]['seed']}: train and test accuracy", color=INK, fontsize=11,
                         loc="left")
+    for ax in axes:
+        ax.set_ylabel("test accuracy" if ax is not first else "accuracy", color=INK_2, fontsize=9)
         first.legend(frameon=False, fontsize=9, labelcolor=INK)
     first.set_ylabel("accuracy", color=INK_2, fontsize=9)
 
@@ -98,8 +100,7 @@ def plot(rows: list, histories: dict, path: Path) -> None:
             compare.plot([x["step"] for x in h], [x["test_acc"] for x in h], color=COLORS[arms.index(arm(r))],
                          linewidth=2, linestyle="-" if r["seed"] == lowest else (0, (4, 3)),
                          label=arm(r) if r["seed"] == lowest else None)
-    compare.set_title(f"Test accuracy by optimizer ({main_frac:g} of the table; dashed: second seed)",
-                      color=INK, fontsize=11, loc="left")
+    compare.set_title("Test accuracy by optimizer (dashed: second seed)", color=INK, fontsize=11, loc="left")
     compare.legend(frameon=False, fontsize=9, labelcolor=INK)
 
     # right: AdamW with other weight decay or other fractions
@@ -108,7 +109,7 @@ def plot(rows: list, histories: dict, path: Path) -> None:
         h = histories[r["name"]]
         other.plot([x["step"] for x in h], [x["test_acc"] for x in h], color=color, linewidth=2,
                    label=f"wd {r['weight_decay']:g}, {r['frac']:g} of the table")
-    other.set_title("AdamW test accuracy: other decay or data", color=INK, fontsize=11, loc="left")
+    other.set_title("AdamW: other weight decay or data", color=INK, fontsize=11, loc="left")
     if others:
         other.legend(frameon=False, fontsize=9, labelcolor=INK)
 
