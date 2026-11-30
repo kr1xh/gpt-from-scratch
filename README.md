@@ -82,13 +82,63 @@ Each row is one study in [REPORT.md](REPORT.md), with its setup, the full number
 | v0.4 Fast inference | int8/4-bit quantization, speculative decoding (with an n-gram draft), browser demo |
 | v1.0 Write-up | a summary of all ten studies in the REPORT and README |
 
+## Papers behind it
+
+Everything here was written from 18 papers and one write-up, not ported from other code. Where a paper makes a claim, a study re-measures it at this scale, and the last column says what came out. Some claims held up here and some didn't.
+
+**Architecture**
+
+| Paper | What we took from it | What we found | Where |
+|---|---|---|---|
+| Vaswani et al. 2017, [*Attention Is All You Need*](https://arxiv.org/abs/1706.03762) | causal multi-head attention and the transformer block | the engine's GPT matches a PyTorch reference to float rounding | `nn.CausalSelfAttention`, `nn.Block`, [§1] |
+| Radford et al. 2019, [*Language Models are Unsupervised Multitask Learners*](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf) (GPT-2) | the pre-norm baseline block, a learned position table, a tied output head, byte-level BPE | BPE-512 beats characters, 2.373 against 2.554 bits per character | `nn.GPT`, `tokenizers.BPETokenizer`, [§2] |
+| Su et al. 2021, [*RoFormer*](https://arxiv.org/abs/2104.09864) | rotary position embeddings | the biggest single gain, 0.20 bits, three quarters of the modern block's | `functional.rope`, [§3] |
+| Shazeer 2020, [*GLU Variants Improve Transformer*](https://arxiv.org/abs/2002.05202) | the SwiGLU MLP | the second gain, 0.11 bits, at equal parameters | `nn.SwiGLU`, [§3] |
+| Zhang and Sennrich 2019, [*Root Mean Square Layer Normalization*](https://arxiv.org/abs/1910.07467) | RMSNorm | no measurable change | `nn.RMSNorm`, [§3] |
+| Ainslie et al. 2023, [*GQA*](https://arxiv.org/abs/2305.13245) | grouped-query attention, 4 query heads sharing 2 key/value heads | no measurable change, with half the key/value weights | `nn.CausalSelfAttention`, [§3] |
+
+**Training**
+
+| Paper | What we took from it | What we found | Where |
+|---|---|---|---|
+| Jordan et al. 2024, [Muon write-up](https://kellerjordan.github.io/posts/muon/) | the Newton–Schulz orthogonalised momentum update | Muon beats AdamW, 2.215 against 2.415 bits, in 58% of the steps | `optim.Muon`, [§7] |
+| Liu et al. 2025, [*Muon is Scalable for LLM Training*](https://arxiv.org/abs/2502.16982) | scaling Muon's update to the size of an AdamW update | one learning rate serves both optimizers | `optim.Muon`, [§7] |
+| Fedus et al. 2021, [*Switch Transformers*](https://arxiv.org/abs/2101.03961) | the load-balancing loss for a mixture of experts | without it one expert takes 47% of the tokens and the mixture's small gain is lost | `nn.MoE`, [§8] |
+| Jiang et al. 2024, [*Mixtral of Experts*](https://arxiv.org/abs/2401.04088) | top-2 routing weighted by a softmax over the two router scores | at equal active size, at most 0.018 bits better than dense, which two seeds can't confirm | `nn.MoE`, [§8] |
+
+**Grokking**
+
+| Paper | What we took from it | What we found | Where |
+|---|---|---|---|
+| Power et al. 2022, [*Grokking*](https://arxiv.org/abs/2201.02177) | the modular-addition task and the delayed jump to generalisation | reproduced at p = 97; more data and strong weight decay make it come sooner | `grokking`, [§9] |
+| Tveit et al. 2025, [*Muon Optimizer Accelerates Grokking*](https://arxiv.org/abs/2504.16041) | the claim that Muon groks sooner than AdamW | confirmed: 3.4 to more than 8 times sooner | [§9] |
+| Lee et al. 2024, [*Grokfast*](https://arxiv.org/abs/2405.20233) | the gradient EMA filter, reported to grok up to 50× faster | not confirmed: it slowed grokking here, where weight decay is already strong | `grokking.GrokfastEMA`, [§9] |
+| Thilak et al. 2022, [*The Slingshot Mechanism*](https://arxiv.org/abs/2206.04817) | loss spikes in adaptive optimizers tied to grokking | Grokfast runs show such spikes, but with slower generalisation | [§9] |
+| Janati et al. 2026, [*Post-Grokking Collapse … in Muon-Trained Transformers*](https://arxiv.org/abs/2608.07436) | the warning that Muon can grok and then lose it | every run trains 500 steps past grokking; no collapse appeared in that window | [§9] |
+
+**Interpretability and inference**
+
+| Paper | What we took from it | What we found | Where |
+|---|---|---|---|
+| Olsson et al. 2022, [*In-context Learning and Induction Heads*](https://arxiv.org/abs/2209.11895) | the prefix-matching score that finds induction heads | none formed, even with 3× the training; the model never copies from its context | `interp.prefix_matching_scores`, [§5], [§10] |
+| Leviathan et al. 2023, [*Fast Inference from Transformers via Speculative Decoding*](https://arxiv.org/abs/2211.17192) | rejection sampling that keeps the target's exact distribution | trained drafts give 1.1–1.4× | `speculative`, [§6] |
+| He et al. 2023, [*REST*](https://arxiv.org/abs/2311.08252) | a draft built from a datastore instead of a network | an n-gram count table is the best draft, 2.2–2.6× | `speculative.NGramDraft`, [§6] |
+| Dettmers et al. 2022, [*LLM.int8()*](https://arxiv.org/abs/2208.07339) | the outlier features that make int8 hard at scale | at this size int8 costs nothing; 4-bit is 6.6–6.7× smaller for under 0.02 bits | `quant`, [§4] |
+
+[§1]: REPORT.md#1-does-training-on-this-engine-follow-pytorch-and-how-much-slower-is-it
+[§2]: REPORT.md#2-at-equal-compute-which-tokenizer-predicts-tinyshakespeare-best
+[§3]: REPORT.md#3-at-equal-size-and-steps-does-a-modern-block-beat-the-gpt-2-block-and-which-part-helps
+[§4]: REPORT.md#4-how-small-can-the-weights-get-and-which-matrices-care
+[§5]: REPORT.md#5-does-the-trained-model-have-induction-heads
+[§6]: REPORT.md#6-does-speculative-decoding-speed-up-generation-on-a-cpu-and-what-makes-a-good-draft
+[§7]: REPORT.md#7-which-optimizer-trains-the-baseline-best-how-fast-and-how-picky-is-it-about-the-learning-rate
+[§8]: REPORT.md#8-at-equal-active-size-does-a-mixture-of-experts-beat-a-dense-mlp-and-does-it-keep-its-experts-busy
+[§9]: REPORT.md#9-when-does-a-transformer-grok-modular-addition-and-what-speeds-it-up
+[§10]: REPORT.md#10-do-induction-heads-form-if-the-model-trains-longer
+
 ## Credits
 
-Written from the papers, not ported. Ideas and inspiration from:
-
-- Andrej Karpathy's [micrograd](https://github.com/karpathy/micrograd) and [nanoGPT](https://github.com/karpathy/nanoGPT); Keller Jordan's [modded-nanoGPT](https://github.com/KellerJordan/modded-nanogpt) and Muon write-up
-- Vaswani et al., *Attention Is All You Need* (2017); Radford et al., *Language Models are Unsupervised Multitask Learners* (GPT-2, 2019); Su et al., *RoFormer* (RoPE, 2021); Zhang and Sennrich, *RMSNorm* (2019); Shazeer, *GLU Variants Improve Transformer* (2020); Ainslie et al., *GQA* (2023)
-- Fedus et al., *Switch Transformers* (2021); Power et al., *Grokking* (2022); Lee et al., *Grokfast* (2024); Tveit et al., *Muon Optimizer Accelerates Grokking* (2025); Thilak et al., *The Slingshot Mechanism* (2022); Olsson et al., *In-context Learning and Induction Heads* (2022); Leviathan et al., *Fast Inference from Transformers via Speculative Decoding* (2023); He et al., *REST: Retrieval-Based Speculative Decoding* (2023)
+Andrej Karpathy's [micrograd](https://github.com/karpathy/micrograd) and [nanoGPT](https://github.com/karpathy/nanoGPT), and Keller Jordan's [modded-nanoGPT](https://github.com/KellerJordan/modded-nanogpt), were the inspiration for the engine and the training recipe.
 
 TinyShakespeare is downloaded at run time and is not part of this repository.
 
