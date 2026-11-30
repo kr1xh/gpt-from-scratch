@@ -6,6 +6,22 @@ Hardware for every run: a 4-core, 8-thread laptop CPU with 13.9 GB of RAM and no
 
 Sections 1 and 2 were run at v0.1.0. Since then `scratchgpt.train` draws its batches from a random stream of their own, so the batch order no longer depends on the model, and rerunning section 2 gives slightly different numbers: the GPT-2 seed-0 run in section 3 is the same model and recipe as section 2's character run, and scores 2.523 against 2.554.
 
+
+## Summary
+
+| | Question | Answer |
+|---|---|---|
+| [1](#1-does-training-on-this-engine-follow-pytorch-and-how-much-slower-is-it) | Does training on this engine follow PyTorch? | Yes, to rounding: a loss gap near 1.5 × 10⁻⁷ in float32 and 10⁻¹⁵ in float64 over 500 steps. Each step now takes about 1.9× PyTorch's time. |
+| [2](#2-at-equal-compute-which-tokenizer-predicts-tinyshakespeare-best) | Which tokenizer predicts best at equal compute? | BPE with 512 ids: 2.373 bits per character, against 2.554 for characters. |
+| [3](#3-at-equal-size-and-steps-does-a-modern-block-beat-the-gpt-2-block-and-which-part-helps) | Does a Llama-style block beat GPT-2's? | Yes: 2.277 against 2.545 over 3 seeds. RoPE gives most of it, SwiGLU most of the rest, and RMSNorm and GQA change nothing. |
+| [4](#4-how-small-can-the-weights-get-and-which-matrices-care) | How small can the weights get? | int8 is 3.9× smaller at no cost. 4-bit (int8 tables) is 6.6–6.7× smaller for +0.007 to +0.016 bits. |
+| [5](#5-does-the-trained-model-have-induction-heads) | Does the model have induction heads? | No, and it doesn't copy from its context at all. |
+| [6](#6-does-speculative-decoding-speed-up-generation-on-a-cpu-and-what-makes-a-good-draft) | Does speculative decoding pay off on a CPU? | Yes, with a draft that has no network: an n-gram table gives 2.2–2.6×, and trained drafts only 1.1–1.4×. |
+| [7](#7-which-optimizer-trains-the-baseline-best-how-fast-and-how-picky-is-it-about-the-learning-rate) | Which optimizer trains best? | Muon: 2.215 bits against AdamW's 2.415, the target in 306 steps against 532, and the least sensitive to its learning rate. |
+| [8](#8-at-equal-active-size-does-a-mixture-of-experts-beat-a-dense-mlp-and-does-it-keep-its-experts-busy) | Does a mixture of experts beat a dense MLP at equal active size? | Not measurably: 2.259 against 2.277 over 2 seeds, within the noise. The balancing loss keeps the experts in use. |
+| [9](#9-when-does-a-transformer-grok-modular-addition-and-what-speeds-it-up) | What speeds up grokking? | Muon (generalised at steps 350–400, against 1350 and 3000+ for AdamW), more data, and strong weight decay. Grokfast slowed it down. |
+| [10](#10-do-induction-heads-form-if-the-model-trains-longer) | Do induction heads form with 3× more training? | No. Copying never starts, while the loss keeps improving. |
+
 ---
 
 ## 1. Does training on this engine follow PyTorch, and how much slower is it?
