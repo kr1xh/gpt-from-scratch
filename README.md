@@ -62,6 +62,7 @@ python -m http.server --directory web 8000     # then open http://localhost:8000
 - Quantized after training, int8 weights (3.9× smaller) cost nothing measurable. 4-bit in groups of 32, with the embedding tables kept in int8, is 6.6 to 6.7× smaller and costs 0.007 bits per character on the modern block and 0.016 on GPT-2.
 - The trained modern model has no induction heads. Seeing the same 64 characters just before doesn't help it predict them, so it isn't copying from its context at all.
 - Muon trains the baseline to 2.215 bits per character against AdamW's 2.415, reaches the loss target in 306 steps against 532, and is the least sensitive to its learning rate. Each Muon step costs about 9% more. Plain SGD never reaches the target in 1500 steps.
+- At equal active parameters per token, a mixture of 8 experts scores 2.259 bits per character against 2.277 for the dense MLP (2 seeds each). That gain is smaller than the seed noise. Without the load-balancing loss, one expert takes up to 47% of a layer's tokens.
 - Speculative decoding with a draft that has no network, just counts of what followed each 4-character context in the training text, generates 2.2–2.6× faster with exactly the target's output. Trained drafts reach 1.1–1.4×, because on this engine a small network costs a quarter to half of a target step.
 
 ## Roadmap

@@ -263,3 +263,38 @@ Four 16-character validation prompts are each continued by 112 characters, at k 
 - One model size and one length of training. Whether the gap holds for larger models or longer runs isn't tested here.
 - Muon's own settings (momentum 0.95, 5 Newton–Schulz steps) and AdamW's betas were not tuned.
 - The minutes each run took aren't comparable: the laptop ran other work and slept during some runs. Per-step costs come from the separate interleaved measurement.
+
+---
+
+## 8. At equal active size, does a mixture of experts beat a dense MLP, and does it keep its experts busy?
+
+`python -m experiments.moe` (about 2.5 hours on a 4-core CPU)
+
+**Setup.**
+- All runs use the modern block from section 3 (RMSNorm, SwiGLU, RoPE, grouped-query attention) and the same recipe: 4 layers, width 128, 1500 steps of 16 × 128 characters.
+- Only the MLP changes:
+  - **dense:** one SwiGLU of width 344
+  - **moe-4 / moe-8:** a router sends each token to its top 2 of 4 or 8 SwiGLU experts of width 172, weighted by a softmax over its two router scores, as in Mixtral (`nn.MoE`). Every token passes through the same number of MLP weights as in the dense model; the mixtures only hold more of them in total.
+  - **moe-4-noaux:** moe-4 without the Switch load-balancing loss (Fedus et al. 2021), which is otherwise added with weight 0.01.
+- Dense and moe-8, the pair the answer rests on, are repeated over 2 seeds.
+- **Load imbalance:** at each eval, the busiest expert's share of a validation batch's assignments divided by its fair share 1/E, in the worst layer. 1 is perfectly even.
+
+![Final scores (seed 0), and the load imbalance of the worst layer during training](docs/figures/moe.png)
+
+| Variant | Parameters | Active MLP width per token | Bits per character (per seed) | Worst-layer imbalance at the end |
+|---|---|---|---|---|
+| dense | 739k | 344 | 2.276 / 2.278 (mean 2.277) | — |
+| moe-4 | 1.27M | 2 × 172 | 2.259 | 1.07 |
+| moe-8 | 2.34M | 2 × 172 | 2.250 / 2.268 (mean 2.259) | 1.19 |
+| moe-4, no balancing loss | 1.27M | 2 × 172 | 2.277 | 1.88 |
+
+**Answer.**
+- **At most a small gain.** Over two seeds, moe-8 averages 2.259 bits per character against dense's 2.277, a gain of 0.018 bits. Both moe-8 seeds (2.250, 2.268) beat both dense seeds (2.276, 2.278). But the gain is half the 0.038-bit spread across seeds of the modern block in section 3, so two seeds can't confirm it.
+- **Doubling the experts adds little.** moe-4 (one seed) scores 2.259, the same as moe-8's mean, with half the expert weights. At this size, holding more MLP weights a token never reads buys little.
+- **The balancing loss does its job.** With it, the worst layer ends at an imbalance of 1.07 with 4 experts and 1.19 with 8. moe-8 starts badly balanced (2.3 at step 0) and evens out over training.
+- **Without the balancing loss the experts drift apart.** Imbalance reaches 1.88: in one layer one expert gets 47% of the assignments and another 10%, and in another one gets 6.5%. Its score (2.277) loses the mixture's small gain, and is level with dense.
+
+**Limits.**
+- 2 seeds for dense and moe-8, one for the others.
+- A small model and a short run. Mixtures are meant to pay off at scale, where their extra parameters cost memory but no extra compute per token. Here compute per token is equal, but this engine computes every expert's matmul for its tokens one expert at a time, so the mixtures are not faster.
+- One balancing weight (0.01) and one top-k (2).
