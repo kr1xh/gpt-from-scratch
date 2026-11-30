@@ -119,6 +119,16 @@ def plot(rows: list, histories: dict, path: Path) -> None:
     plt.close(fig)
 
 
+def summarize(run: dict, history: list) -> dict:
+    """The run, when it memorised and generalised, and its lowest test accuracy from then on."""
+    generalised = grokking.first_step(history, "test_acc", 0.99)
+    after = [h["test_acc"] for h in history if generalised is not None and h["step"] >= generalised]
+    return {**run, "name": run_name(run), "memorised_at": grokking.first_step(history, "train_acc", 0.99),
+            "generalised_at": generalised, "min_test_acc_after": min(after) if after else None,
+            "last_step": history[-1]["step"],
+            "final_train_acc": history[-1]["train_acc"], "final_test_acc": history[-1]["test_acc"]}
+
+
 def main(argv=None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", default=RUNS, help="optimizer:weight_decay:grokfast_lamb:frac:seed,...")
@@ -144,12 +154,7 @@ def main(argv=None) -> dict:
                   flush=True)
         history = cached(out / "results" / f"{name}.json", settings, lambda: grokking.train(**settings, log=log))
         histories[name] = history
-        generalised = grokking.first_step(history, "test_acc", 0.99)
-        after = [h["test_acc"] for h in history if generalised is not None and h["step"] >= generalised]
-        rows.append({**run, "name": name, "memorised_at": grokking.first_step(history, "train_acc", 0.99),
-                     "generalised_at": generalised, "min_test_acc_after": min(after) if after else None,
-                     "last_step": history[-1]["step"],
-                     "final_train_acc": history[-1]["train_acc"], "final_test_acc": history[-1]["test_acc"]})
+        rows.append(summarize(run, history))
     summary = {"rows": rows, "settings": {k: v for k, v in vars(args).items() if k not in ("runs", "out_dir")}}
     (out / "results" / "grokking.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     plot(rows, histories, out / "docs" / "figures" / "grokking.png")

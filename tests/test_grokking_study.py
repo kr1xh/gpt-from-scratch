@@ -59,3 +59,14 @@ def test_finished_runs_are_not_trained_again(tmp_path, monkeypatch):
     first = study.main(["--out-dir", str(tmp_path), *TINY])
     monkeypatch.setattr(study.grokking, "train", lambda **kw: pytest.fail("a finished run was retrained"))
     assert study.main(["--out-dir", str(tmp_path), *TINY]) == first
+
+
+def test_a_row_reports_the_lowest_test_accuracy_after_generalising_not_before():
+    run = {"optimizer": "adamw", "weight_decay": 1.0, "grokfast_lamb": 0.0, "frac": 0.3, "seed": 0}
+    history = [{"step": s, "train_acc": tr, "test_acc": te} for s, tr, te in
+               ((0, 0.1, 0.0), (50, 1.0, 0.3), (100, 1.0, 0.995), (150, 1.0, 0.97), (200, 1.0, 1.0))]
+    row = study.summarize(run, history)
+    assert (row["memorised_at"], row["generalised_at"], row["min_test_acc_after"]) == (50, 100, 0.97)
+    assert row["last_step"] == 200 and row["final_test_acc"] == 1.0 and row["name"] == study.run_name(run)
+    never = study.summarize(run, history[:2])
+    assert never["generalised_at"] is None and never["min_test_acc_after"] is None

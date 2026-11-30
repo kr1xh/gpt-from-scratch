@@ -84,3 +84,16 @@ def test_training_stops_a_set_number_of_steps_after_test_accuracy_first_reaches_
     history = grokking.train(**kw, stop_after=10, stop_threshold=0.0)  # reached at step 0
     assert [h["step"] for h in history] == [0, 5, 10]
     assert [h["step"] for h in grokking.train(**kw, stop_after=None)][-1] == 39  # no early stop
+
+
+def test_the_early_stop_counts_from_the_first_eval_that_reaches_the_threshold(monkeypatch):
+    real = grokking._loss_and_accuracy
+    scripted = iter([0.2, 0.5, 0.995, 0.97] + [1.0] * 10)  # test accuracy at steps 0, 5, 10, 15, ...
+    test_size = len(grokking.modular_addition(7, 0.5)["test_y"])
+
+    def fake(model, x, y):
+        loss, acc = real(model, x, y)
+        return (loss, next(scripted)) if len(y) == test_size else (loss, acc)
+    monkeypatch.setattr(grokking, "_loss_and_accuracy", fake)
+    history = grokking.train(p=7, frac=0.5, steps=60, eval_every=5, d_model=16, n_head=2, seed=0, stop_after=10)
+    assert [h["step"] for h in history] == [0, 5, 10, 15, 20]  # 0.995 first at step 10, then 10 more steps
