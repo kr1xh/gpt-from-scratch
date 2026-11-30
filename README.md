@@ -55,17 +55,20 @@ python -m http.server --directory web 8000     # then open http://localhost:8000
 
 ## Results
 
-[REPORT.md](REPORT.md) has the studies, one question per section. So far:
-- Training on this engine follows PyTorch to within float32 rounding over 500 steps (float64 agrees to 10⁻¹⁵), at about 1.9× PyTorch's time per step (3.5× before two BLAS and GELU fixes).
-- At equal compute, byte-level BPE with 512 ids reaches 2.37 validation bits per character, against 2.55 for characters. 1024 ids gave no further gain.
-- At the same size and steps, the Llama-style block (RMSNorm, SwiGLU, RoPE, grouped-query attention) reaches 2.28 bits per character against 2.55 for the GPT-2 block, over 3 seeds each. RoPE alone gives three quarters of that and SwiGLU most of the rest. RMSNorm and GQA leave the score unchanged.
-- Quantized after training, int8 weights (3.9× smaller) cost nothing measurable. 4-bit in groups of 32, with the embedding tables kept in int8, is 6.6 to 6.7× smaller and costs 0.007 bits per character on the modern block and 0.016 on GPT-2.
-- The trained modern model has no induction heads. Seeing the same 64 characters just before doesn't help it predict them, so it isn't copying from its context at all.
-- Training 3× longer (4500 steps) doesn't change that. The best prefix-matching score only falls, and the copy gain stays below zero at every checkpoint after step 0, while validation loss keeps improving to 2.15 bits per character.
-- Muon trains the baseline to 2.215 bits per character against AdamW's 2.415, reaches the loss target in 306 steps against 532, and is the least sensitive to its learning rate. Each Muon step costs about 9% more. Plain SGD never reaches the target in 1500 steps.
-- At equal active parameters per token, a mixture of 8 experts scores 2.259 bits per character against 2.277 for the dense MLP (2 seeds each). That gain is smaller than the seed noise. Without the load-balancing loss, one expert takes up to 47% of a layer's tokens.
-- Grokking modular addition (mod 97, 30% of the table): Muon generalises at steps 350–400, against 1350 and more than 3000 for AdamW's two seeds. Grokfast made training unstable and slowed it down. Without strong weight decay, AdamW hadn't generalised by step 3000.
-- Speculative decoding with a draft that has no network, just counts of what followed each 4-character context in the training text, generates 2.2–2.6× faster with exactly the target's output. Trained drafts reach 1.1–1.4×, because on this engine a small network costs a quarter to half of a target step.
+Each row is one study in [REPORT.md](REPORT.md), with its setup, the full numbers and their limits. Scores are validation bits per character on TinyShakespeare (lower is better).
+
+| | Question | Answer |
+|---|---|---|
+| [1](REPORT.md#1-does-training-on-this-engine-follow-pytorch-and-how-much-slower-is-it) | Does training on this engine follow PyTorch? | Yes, to rounding: a loss gap near 1.5 × 10⁻⁷ in float32 and 10⁻¹⁵ in float64 over 500 steps. Each step now takes about 1.9× PyTorch's time. |
+| [2](REPORT.md#2-at-equal-compute-which-tokenizer-predicts-tinyshakespeare-best) | Which tokenizer predicts best at equal compute? | BPE with 512 ids: 2.373 bits per character, against 2.554 for characters. |
+| [3](REPORT.md#3-at-equal-size-and-steps-does-a-modern-block-beat-the-gpt-2-block-and-which-part-helps) | Does a Llama-style block beat GPT-2's? | Yes: 2.277 against 2.545 over 3 seeds. RoPE gives most of it, SwiGLU most of the rest, and RMSNorm and GQA change nothing. |
+| [4](REPORT.md#4-how-small-can-the-weights-get-and-which-matrices-care) | How small can the weights get? | int8 is 3.9× smaller at no cost. 4-bit (int8 tables) is 6.6–6.7× smaller for +0.007 to +0.016 bits. |
+| [5](REPORT.md#5-does-the-trained-model-have-induction-heads) | Does the model have induction heads? | No, and it doesn't copy from its context at all. |
+| [6](REPORT.md#6-does-speculative-decoding-speed-up-generation-on-a-cpu-and-what-makes-a-good-draft) | Does speculative decoding pay off on a CPU? | Yes, with a draft that has no network: an n-gram table gives 2.2–2.6×, and trained drafts only 1.1–1.4×. |
+| [7](REPORT.md#7-which-optimizer-trains-the-baseline-best-how-fast-and-how-picky-is-it-about-the-learning-rate) | Which optimizer trains best? | Muon: 2.215 bits against AdamW's 2.415, the target in 306 steps against 532, and the least sensitive to its learning rate. |
+| [8](REPORT.md#8-at-equal-active-size-does-a-mixture-of-experts-beat-a-dense-mlp-and-does-it-keep-its-experts-busy) | Does a mixture of experts beat a dense MLP at equal active size? | Not measurably: 2.259 against 2.277 over 2 seeds, within the noise. The balancing loss keeps the experts in use. |
+| [9](REPORT.md#9-when-does-a-transformer-grok-modular-addition-and-what-speeds-it-up) | What speeds up grokking? | Muon (generalised at steps 350–400, against 1350 and 3000+ for AdamW), more data, and strong weight decay. Grokfast slowed it down. |
+| [10](REPORT.md#10-do-induction-heads-form-if-the-model-trains-longer) | Do induction heads form with 3× more training? | No. Copying never starts, while the loss keeps improving. |
 
 ## Roadmap
 
