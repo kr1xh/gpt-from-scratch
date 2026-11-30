@@ -77,7 +77,11 @@ def plot(summary: dict, path: Path) -> None:
                label="random tokens: first half - repeated half")
     gains.axhline(0, color=GRAY, linewidth=1, linestyle=(0, (3, 3)))
     gains.set_title("How much the context's earlier copy helps (nats)", color=INK, fontsize=11, loc="left")
-    gains.legend(frameon=False, fontsize=9, labelcolor=INK)
+    values = [r[k] for r in rows for k in ("copy_gain", "repeat_gain")]
+    if values:  # room under the lines for the legend
+        low, high = min(values + [0]), max(values + [0])
+        gains.set_ylim(low - 0.6 * (high - low), high + 0.1 * (high - low))
+    gains.legend(frameon=False, fontsize=9, labelcolor=INK, loc="lower right")
 
     loss.plot(steps, [r["train_loss"] for r in rows], color=BLUE, linewidth=2, label="train")
     loss.plot(steps, [r["val_loss"] for r in rows], color=ORANGE, linewidth=2, label="validation")
