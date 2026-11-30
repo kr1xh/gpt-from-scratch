@@ -9,7 +9,7 @@ A small language model stack written from scratch in NumPy, sized to run on a la
 
 **[Try it in the browser](https://kr1xh.github.io/gpt-from-scratch/):** the modern model from REPORT section 3, with int8 weights (838 KB), running in plain JavaScript.
 
-All four planned releases are out (v0.1 to v0.4, see [releases](https://github.com/kr1xh/gpt-from-scratch/releases)). Each study answers its question in `REPORT.md`. The v1.0 write-up is next (#16).
+Complete as of v1.0.0 ([releases](https://github.com/kr1xh/gpt-from-scratch/releases)): ten studies, each answering one question in `REPORT.md`.
 
 ## Setup
 
@@ -78,6 +78,7 @@ Each row is one study in [REPORT.md](REPORT.md), with its setup, the full number
 | v0.2 Modern architecture | RoPE, RMSNorm, SwiGLU, GQA, KV cache; Muon; Mixture-of-Experts; a 1.9× faster engine |
 | v0.3 Science of learning | grokking (AdamW, Muon, Grokfast); interpretability (induction heads, logit lens), also over a 3× longer run |
 | v0.4 Fast inference | int8/4-bit quantization, speculative decoding (with an n-gram draft), browser demo |
+| v1.0 Write-up | a summary of all ten studies in the REPORT and README |
 
 ## Credits
 
