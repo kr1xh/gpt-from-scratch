@@ -63,6 +63,7 @@ python -m http.server --directory web 8000     # then open http://localhost:8000
 - The trained modern model has no induction heads. Seeing the same 64 characters just before doesn't help it predict them, so it isn't copying from its context at all.
 - Muon trains the baseline to 2.215 bits per character against AdamW's 2.415, reaches the loss target in 306 steps against 532, and is the least sensitive to its learning rate. Each Muon step costs about 9% more. Plain SGD never reaches the target in 1500 steps.
 - At equal active parameters per token, a mixture of 8 experts scores 2.259 bits per character against 2.277 for the dense MLP (2 seeds each). That gain is smaller than the seed noise. Without the load-balancing loss, one expert takes up to 47% of a layer's tokens.
+- Grokking modular addition (mod 97, 30% of the table): Muon generalises at steps 350–400, against 1350 and more than 3000 for AdamW's two seeds. Grokfast made training unstable and slowed it down. Without strong weight decay, AdamW hadn't generalised by step 3000.
 - Speculative decoding with a draft that has no network, just counts of what followed each 4-character context in the training text, generates 2.2–2.6× faster with exactly the target's output. Trained drafts reach 1.1–1.4×, because on this engine a small network costs a quarter to half of a target step.
 
 ## Roadmap
@@ -80,7 +81,7 @@ Written from the papers, not ported. Ideas and inspiration from:
 
 - Andrej Karpathy's [micrograd](https://github.com/karpathy/micrograd) and [nanoGPT](https://github.com/karpathy/nanoGPT); Keller Jordan's [modded-nanoGPT](https://github.com/KellerJordan/modded-nanogpt) and Muon write-up
 - Vaswani et al., *Attention Is All You Need* (2017); Radford et al., *Language Models are Unsupervised Multitask Learners* (GPT-2, 2019); Su et al., *RoFormer* (RoPE, 2021); Zhang and Sennrich, *RMSNorm* (2019); Shazeer, *GLU Variants Improve Transformer* (2020); Ainslie et al., *GQA* (2023)
-- Fedus et al., *Switch Transformers* (2021); Power et al., *Grokking* (2022); Olsson et al., *In-context Learning and Induction Heads* (2022); Leviathan et al., *Fast Inference from Transformers via Speculative Decoding* (2023); He et al., *REST: Retrieval-Based Speculative Decoding* (2023)
+- Fedus et al., *Switch Transformers* (2021); Power et al., *Grokking* (2022); Lee et al., *Grokfast* (2024); Tveit et al., *Muon Optimizer Accelerates Grokking* (2025); Thilak et al., *The Slingshot Mechanism* (2022); Olsson et al., *In-context Learning and Induction Heads* (2022); Leviathan et al., *Fast Inference from Transformers via Speculative Decoding* (2023); He et al., *REST: Retrieval-Based Speculative Decoding* (2023)
 
 TinyShakespeare is downloaded at run time and is not part of this repository.
 

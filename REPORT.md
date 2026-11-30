@@ -298,3 +298,55 @@ Four 16-character validation prompts are each continued by 112 characters, at k 
 - 2 seeds for dense and moe-8, one for the others.
 - A small model and a short run. Mixtures are meant to pay off at scale, where their extra parameters cost memory but no extra compute per token. Here compute per token is equal, but this engine computes every expert's matmul for its tokens one expert at a time, so the mixtures are not faster.
 - One balancing weight (0.01) and one top-k (2).
+
+---
+
+## 9. When does a transformer grok modular addition, and what speeds it up?
+
+`python -m experiments.grokking` (about 3 hours on a 4-core CPU)
+
+**Setup.**
+- **The task** (Power et al. 2022): learn a + b mod 97 from part of the 97 × 97 table. The model reads "a b =" and predicts the sum at "=". It is a 1-layer GPT-2 block of width 128 with 4 heads (`scratchgpt.grokking`).
+- **Training** is full batch at a constant learning rate of 1e-3 after a 10-step warmup.
+- **Memorised** means 99% training accuracy, and **generalised** means 99% test accuracy, on the pairs never trained on.
+- **Each run stops** 500 steps after it generalises, or at 3000 steps. The extra 500 steps check that the solution holds: in some settings, Muon-trained transformers on (a + b) mod 113 grok and then lose it again (arXiv:2608.07436).
+- **Three arms** at 30% of the table with weight decay 1, two seeds each:
+  - AdamW
+  - Muon. Tveit et al. 2025 found that Muon groks earlier than AdamW.
+  - AdamW with Grokfast-EMA (Lee et al. 2024). It adds 2× an exponential moving average (α = 0.98) of each gradient before the step, and reports grokking up to 50× faster.
+- **AdamW alone** also runs with less weight decay (0.1 and 0) and on 20% and 40% of the table, one seed each.
+- A pilot first found that at 40% of the table AdamW generalises almost as soon as it memorises, so the arms use 30%.
+
+![Train and test accuracy of one AdamW run, test accuracy of each optimizer, and AdamW with other decay or data](docs/figures/grokking.png)
+
+| Run (30% of the table, weight decay 1 unless stated) | Memorised at step | Generalised at step | Lowest test accuracy afterwards |
+|---|---|---|---|
+| AdamW, seed 0 | 100 | 1350 | 0.991 |
+| AdamW, seed 1 | 100 | not by 3000 (0.975 at the end) | — |
+| **Muon, seed 0** | 100 | **400** | 0.998 |
+| **Muon, seed 1** | 100 | **350** | 0.997 |
+| AdamW + Grokfast, seed 0 | 200 | 1900 | 0.991 |
+| AdamW + Grokfast, seed 1 | 150 | 2650 | 0.992 |
+| AdamW, weight decay 0.1 | 100 | not by 3000 (0.717) | — |
+| AdamW, weight decay 0 | 100 | not by 3000 (0.523) | — |
+| AdamW, 20% of the table | 100 | not by 3000 (0.139) | — |
+| AdamW, 40% of the table | 100 | 300 | 0.991 |
+
+**Answer.**
+- **The delayed jump is there, and less data delays it more.** Every run memorises its training pairs by step 100 to 200.
+  - With 40% of the table, AdamW generalises 200 steps later.
+  - With 30%, test accuracy sits at 0.30 to 0.37 for hundreds of steps and then jumps: generalised at step 1350 for seed 0, and not yet by step 3000 for seed 1 (0.975).
+  - With 20%, it is still at 0.14 after 3000 steps.
+- **Muon groks 3.4 to more than 8 times sooner than AdamW.** Both Muon seeds generalise (steps 400 and 350) before either AdamW seed (1350, and later than 3000). That is the direction Tveit et al. 2025 report. In the 500 steps after, Muon's test accuracy never fell below 0.997. The collapse seen at p = 113 (arXiv:2608.07436) didn't appear within that window here.
+- **Grokfast slowed grokking down here and made training unstable.**
+  - Both runs generalised later than AdamW's seed 0 (steps 1900 and 2650).
+  - After memorising, their training accuracy collapsed: to 0.14 at step 750 (seed 0) and to 0.47 at step 1800 (seed 1). It then recovered, and test accuracy began its climb right after.
+  - Those spikes look like the "slingshot" of Thilak et al. 2022, who tie loss spikes in adaptive optimizers to grokking. Here they come with a slower, not faster, generalisation.
+  - Lee et al.'s 50× was measured in a different setup. This one already has strong weight decay.
+- **Weight decay matters within this budget.** With decay 0.1 or 0, AdamW memorises just as fast but reaches only 0.72 and 0.52 test accuracy by step 3000. Both were still climbing in steps (around steps 2000 and 2600), so they might grok later.
+
+**Limits.**
+- One task, one model size, one learning rate. Two seeds per arm, one for the decay and data runs. AdamW's two seeds differ by more than 1650 steps, so the arms' gaps are firm only where both seeds agree (Muon against the others).
+- Runs stop 500 steps after generalising. A collapse later than that would be missed.
+- Grokfast was run at its paper's EMA settings only (α = 0.98, λ = 2), with AdamW. Other settings, or the moving-window variant, may behave differently.
+- Muon here orthogonalises the 2-D hidden matrices (attention and MLP). The embeddings stay on AdamW.
