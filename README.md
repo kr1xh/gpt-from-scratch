@@ -1,5 +1,7 @@
 # gpt-from-scratch
 
+[![ci](https://github.com/kr1xh/gpt-from-scratch/actions/workflows/ci.yml/badge.svg)](https://github.com/kr1xh/gpt-from-scratch/actions/workflows/ci.yml) [![release](https://img.shields.io/github/v/release/kr1xh/gpt-from-scratch)](https://github.com/kr1xh/gpt-from-scratch/releases) [![demo](https://img.shields.io/badge/demo-live-1baf7a)](https://kr1xh.github.io/gpt-from-scratch/) [![license](https://img.shields.io/github/license/kr1xh/gpt-from-scratch)](LICENSE)
+
 A small language model stack written from scratch in NumPy, sized to run on a laptop CPU:
 
 - an **autograd engine** (tensors, broadcasting, backward), checked against PyTorch
