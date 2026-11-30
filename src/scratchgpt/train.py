@@ -8,6 +8,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import shutil
 import time
 import zipfile
 from pathlib import Path
@@ -56,6 +57,8 @@ def parse(argv):
     ap.add_argument("--eval-every", type=int, default=250)
     ap.add_argument("--eval-iters", type=int, default=20)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--keep-checkpoints", action="store_true",
+                    help="also keep models/<name>-step<step>.npz from every eval, to study training over time")
     return ap.parse_args(argv)
 
 
@@ -177,6 +180,10 @@ def main(argv=None) -> dict:
             # saved at every eval, so a run stopped early keeps its latest weights
             np.savez(out / "models" / f"{args.name}.npz", __config__=json.dumps(dataclasses.asdict(cfg)),
                      **model.state_dict())
+            if args.keep_checkpoints:
+                shutil.copyfile(out / "models" / f"{args.name}.npz", out / "models" / f"{args.name}-step{step}.npz")
+                shutil.copyfile(out / "models" / f"{args.name}.tokenizer.json",
+                                out / "models" / f"{args.name}-step{step}.tokenizer.json")
 
     # exact score on the whole validation split, comparable across tokenizers (see evaluate.py)
     result = bits_per_byte(model, tok, val_ids, args.batch_size)

@@ -350,3 +350,43 @@ Four 16-character validation prompts are each continued by 112 characters, at k 
 - Runs stop 500 steps after generalising. A collapse later than that would be missed.
 - Grokfast was run at its paper's EMA settings only (α = 0.98, λ = 2), with AdamW. Other settings, or the moving-window variant, may behave differently.
 - Muon here orthogonalises the 2-D hidden matrices (attention and MLP). The embeddings stay on AdamW.
+
+---
+
+## 10. Do induction heads form if the model trains longer?
+
+`python -m scratchgpt.train --name interp-long --norm rms --mlp swiglu --pos rope --n-kv-head 2 --mlp-hidden 395 --steps 4500 --keep-checkpoints`, then `python -m experiments.induction_over_training --run interp-long` (about 1.5 hours)
+
+**Setup.**
+- **The question.** Section 5 found no induction heads after 1500 steps, and two explanations fit:
+  1. the run was too short, since induction heads appear in a sudden phase change (Olsson et al. 2022)
+  2. copying from the context is worth too little in Shakespeare for a model this small
+- **The run.** The same modern model and recipe, trained 3 times longer: 4500 steps, 9.2M characters. The cosine schedule is stretched to 4500 steps, and a checkpoint is kept at each of the 19 evals.
+- **Each checkpoint gets section 5's probes on 32 sequences:**
+  - the top prefix-matching score of any head
+  - the **repeat gain:** loss on the first half of a random sequence minus the repeated half
+  - the **copy gain:** a real-text snippet's loss after other text minus after itself, in the same positions
+  - Copying from the context makes both gains positive.
+
+![Top prefix-matching score, repeat and copy gains, and the loss, at every checkpoint](docs/figures/induction_over_training.png)
+
+| Step | 0 | 750 | 1500 | 3000 | 4499 |
+|---|---|---|---|---|---|
+| Top prefix-matching score (even attention: 0.0108) | 0.0108 | 0.0089 | 0.0065 | 0.0064 | 0.0060 |
+| Copy gain on real text (nats) | +0.009 | −0.002 | −0.014 | −0.004 | −0.013 |
+| Repeat gain on random tokens (nats) | −0.015 | −0.094 | −0.051 | −0.078 | −0.075 |
+| Validation loss (nats per character) | 4.218 | 1.723 | 1.605 | 1.510 | 1.482 |
+
+**Answer.**
+- **No phase change, and nothing moving towards one.** In 4500 steps:
+  - The top prefix-matching score only falls, from the even-attention value at initialisation to 0.0060.
+  - The copy gain never turns positive after step 0. It stays between −0.025 and 0.
+  - The repeat gain gets more negative, from −0.015 at initialisation to between −0.03 and −0.10, so a repeated random half gets harder, not easier, as training goes on.
+  - The loss falls smoothly, with no bump, while the model keeps improving: 2.152 validation bits per character at the end, against 2.254 for the 1500-step model of section 3.
+- **So the data favour the second explanation for this model and data.** Three times more training made the model better at Shakespeare and no better at copying. Its attention moves away from the earlier copy, not towards it.
+- **It can't rule out the first at a much larger scale.** Olsson et al.'s phase changes came after far more tokens than 9.2M characters, in models trained on much more varied text. Shakespeare repeats few 64-character passages, so copying earns little here. A dataset with more repetition would be the test of that.
+
+**Limits.**
+- One run, one seed, and a schedule stretched to the longer run, so the 1500-step checkpoint is not the section-3 model.
+- 32 sequences per probe. The gains wobble by about ±0.02 nats between neighbouring checkpoints, which is noise at that sample size.
+- The probes repeat at a fixed distance of 64 characters. Shorter-range copying isn't measured.
