@@ -24,3 +24,13 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]  # the studies in experiments/ import from the repo root
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]  # real errors only: syntax, imports, undefined names
+ignore = ["E731"]  # small lambdas on purpose
+
+[tool.ruff.lint.per-file-ignores]
+"experiments/engine_vs_torch.py" = ["E402"]  # sets thread env vars before importing numpy and torch

@@ -105,7 +105,6 @@ def plot(summary: dict, path: Path) -> None:
     size.set_title(f"Whole model (float32: {kb['float32']:.0f} KB)", color=INK, fontsize=11, loc="left")
     size.legend(frameon=False, fontsize=9, labelcolor=INK, loc="lower right")
 
-    group = summary["group"]
     limit = max(max(r["delta_bits"] for r in m["per_matrix"]) for m in models)
     for ax, m, color in zip(axes[1:], models, COLORS):
         rows = m["per_matrix"]

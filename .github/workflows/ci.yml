@@ -3,9 +3,41 @@ on:
   pull_request:
   push:
     branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  checks:
+  lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/check_data_guard.py --all
+      - run: python scripts/check_docs.py
+      - run: pip install ruff==0.17.6 && ruff check .
+
+  commits:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python scripts/check_commits.py ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4  # tests/test_web.py runs the browser model under node
@@ -13,9 +45,19 @@ jobs:
           node-version: "22"
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: No datasets, checkpoints or oversized weights tracked
-        run: python scripts/check_data_guard.py --all
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install (CPU-only torch, used by the tests as the reference)
         run: pip install -e ".[dev]" --extra-index-url https://download.pytorch.org/whl/cpu
       - run: python -m pytest -q
+
+  # the one required check; branch protection names it, so the jobs above can change freely
+  checks:
+    if: always()
+    needs: [lint, commits, test]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "${{ join(needs.*.result, ' ') }}"
+          ! echo "${{ join(needs.*.result, ' ') }}" | grep -qE 'failure|cancelled'
