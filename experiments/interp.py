@@ -19,7 +19,6 @@ from pathlib import Path
 import numpy as np
 
 from scratchgpt import data, interp, sample
-from scratchgpt.tensor import no_grad
 
 
 def text_batch(tok, text: str, block: int, batch: int, seed: int) -> np.ndarray:
@@ -153,7 +152,7 @@ def main(argv=None) -> dict:
     (out / "results" / "interp.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     layer, head = groups["top"][0]
     plot(summary, maps[layer][0, head], n, out / "docs" / "figures" / "interp.png")
-    print(f"top heads {groups['top']} (scores {[round(float(scores[l, h]), 3) for l, h in groups['top']]})")
+    print(f"top heads {groups['top']} (scores {[round(float(scores[layer, h]), 3) for layer, h in groups['top']]})")
     for name in ("top", "bottom"):
         ab = summary["ablation"][name]["loss"]
         print(f"ablate {name:>6}: repeated {summary['loss']['repeated']:.3f} -> {ab['repeated']:.3f}, "
